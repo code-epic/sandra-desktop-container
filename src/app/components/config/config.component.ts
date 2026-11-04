@@ -11,11 +11,13 @@ import { invoke } from '@tauri-apps/api/core';
 import { ISandraJwtPayload } from '../../core/models/security.model';
 import { SnapService } from '../../core/services/snap.service';
 import { CaucionService } from '../../core/services/caucion.service';
+import { BiometricsService, BiometricProfile } from '../../core/services/biometrics.service';
+import { FaceEnrollModalComponent } from '../face-enroll-modal/face-enroll-modal.component';
 
 @Component({
   selector: 'app-config',
   standalone: true,
-  imports: [CommonModule, FormsModule, ReactiveFormsModule],
+  imports: [CommonModule, FormsModule, ReactiveFormsModule, FaceEnrollModalComponent],
   templateUrl: './config.component.html',
   styleUrls: ['./config.component.css'],
   changeDetection: ChangeDetectionStrategy.OnPush
@@ -64,6 +66,12 @@ export class ConfigComponent implements OnInit {
   isTotpSecretCopied: boolean = false;
   isTotpActive: boolean = false;
 
+  // --- Biometría Facial & Búnker Local ---
+  showFaceEnrollModal: boolean = false;
+  biometricProfile: BiometricProfile | null = null;
+  isBiometricLoading: boolean = false;
+  showCleanPhotoPreviewModal: boolean = false;
+
   // --- Diagnóstico de Red ---
   diagnosticsTargetUrl: string = 'http://pace.ipsfa.gob.ve:8080/pace/';
   diagnosing: boolean = false;
@@ -79,7 +87,8 @@ export class ConfigComponent implements OnInit {
     private utils: UtilsService,
     private securityService: SecurityService,
     private snapService: SnapService,
-    private caucionService: CaucionService
+    private caucionService: CaucionService,
+    public biometricsService: BiometricsService
   ) {
     const saved = localStorage.getItem('sandra_perf_mode') || 'auto';
     this.selectedPerfMode = saved;
@@ -89,6 +98,7 @@ export class ConfigComponent implements OnInit {
     this.initForm();
     this.checkInitialTotpStatus();
     await this.loadBuildInfo();
+    await this.loadBiometricStatus();
   }
 
   async loadBuildInfo() {
@@ -503,4 +513,123 @@ export class ConfigComponent implements OnInit {
       this.cdr.detectChanges();
     }
   }
+
+  // --- MÉTODOS DE RECONOCIMIENTO FACIAL Y BÚNKER LOCAL ---
+
+  getCurrentUserLogin(): string {
+    const token = this.getJwtToken();
+    if (token) {
+      try {
+        const payload: ISandraJwtPayload = this.utils.decodeJwt(token);
+        const login = payload?.Usuario?.usuario || payload?.sid;
+        if (login) return login;
+      } catch (e) {}
+    }
+    if (this.activeConnection?.username) {
+      return this.activeConnection.username;
+    }
+    const activeConnStr = localStorage.getItem('active_connection');
+    if (activeConnStr) {
+      try {
+        const conn = JSON.parse(activeConnStr);
+        if (conn.username) return conn.username;
+      } catch (e) {}
+    }
+    return '';
+  }
+
+  async loadBiometricStatus() {
+    const user = this.getCurrentUserLogin();
+    if (!user) {
+      this.biometricProfile = null;
+      this.cdr.detectChanges();
+      return;
+    }
+
+    this.isBiometricLoading = true;
+    try {
+      this.biometricProfile = await this.biometricsService.getBiometricProfile(
+        user,
+        this.activeConnection?.id,
+        this.activeConnection?.hash
+      );
+    } catch (e) {
+      console.error("Error al cargar estado biométrico:", e);
+    } finally {
+      this.isBiometricLoading = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  openFaceEnrollModal() {
+    this.showFaceEnrollModal = true;
+    this.cdr.detectChanges();
+  }
+
+  closeFaceEnrollModal() {
+    this.showFaceEnrollModal = false;
+    this.cdr.detectChanges();
+  }
+
+  async onFaceEnrollSaved(profile: BiometricProfile) {
+    this.biometricProfile = profile;
+    this.showFaceEnrollModal = false;
+    this.snapService.show("Búnker Facial Guardado", undefined, "success", "fa-shield-halved");
+    this.cdr.detectChanges();
+  }
+
+  async toggleBiometricStatus(event: any) {
+    const user = this.getCurrentUserLogin();
+    if (!user || !this.biometricProfile) return;
+
+    const newStatus = event.target.checked;
+    try {
+      await this.biometricsService.toggleBiometricEnabled(
+        user,
+        newStatus,
+        this.activeConnection?.id
+      );
+      this.biometricProfile.is_face_enabled = newStatus;
+      this.snapService.show(
+        newStatus ? "Reconocimiento Facial Activado" : "Reconocimiento Facial Desactivado",
+        undefined,
+        "info",
+        newStatus ? "fa-user-check" : "fa-user-slash"
+      );
+    } catch (e) {
+      console.error("Error al cambiar estado biométrico:", e);
+      event.target.checked = !newStatus;
+      this.snapService.show("Error al actualizar biometría", undefined, "error", "fa-exclamation-triangle");
+    } finally {
+      this.cdr.detectChanges();
+    }
+  }
+
+  async deleteBiometricProfile() {
+    const user = this.getCurrentUserLogin();
+    if (!user) return;
+
+    const confirmed = confirm(`¿Está seguro de que desea eliminar el perfil biométrico facial y la clave guardada en el búnker para "${user}"?`);
+    if (!confirmed) return;
+
+    try {
+      await this.biometricsService.deleteBiometricProfile(
+        user,
+        this.activeConnection?.id
+      );
+      this.biometricProfile = null;
+      this.snapService.show("Perfil biométrico eliminado", undefined, "info", "fa-trash");
+    } catch (e) {
+      console.error("Error al eliminar perfil biométrico:", e);
+      this.snapService.show("Error al eliminar perfil", undefined, "error", "fa-exclamation-triangle");
+    } finally {
+      this.cdr.detectChanges();
+    }
+  }
+
+  toggleCleanPhotoPreview() {
+    this.showCleanPhotoPreviewModal = !this.showCleanPhotoPreviewModal;
+    this.cdr.detectChanges();
+  }
 }
+

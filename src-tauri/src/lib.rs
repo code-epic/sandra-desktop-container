@@ -172,7 +172,16 @@ pub fn run() {
             commands::file_upload::apply_alquimia_seal,
             commands::secure_download::procesar_descarga_segura,
             commands::loader::start_loader_sequence,
-            commands::loader::is_loader_ready
+            commands::loader::is_loader_ready,
+            // Biometrics Module
+            commands::biometrics::save_biometric_vault,
+            commands::biometrics::get_biometric_profile,
+            commands::biometrics::verify_and_unlock_vault,
+            commands::biometrics::toggle_biometric_enabled,
+            commands::biometrics::delete_biometric_profile,
+            commands::biometrics::get_all_biometric_profiles,
+            commands::biometrics::get_biometric_clean_photo,
+            commands::biometrics::clear_biometric_vault
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

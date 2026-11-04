@@ -334,6 +334,48 @@ pub fn init_tables(conn: &Connection) -> Result<(), String> {
     )
     .map_err(|e| e.to_string())?;
 
+    // Migración limpia para biometric_vault si proviene del esquema inicial con UNIQUE(user_login)
+    let needs_biometric_recreate: bool = conn
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='biometric_vault'",
+            [],
+            |row| {
+                let sql: String = row.get(0)?;
+                Ok(sql.contains("user_login TEXT NOT NULL UNIQUE"))
+            },
+        )
+        .unwrap_or(false);
+
+    if needs_biometric_recreate {
+        let _ = conn.execute("DROP TABLE IF EXISTS biometric_vault", []);
+    }
+
+    // Biometric Vault Table (Búnker de Seguridad y Reconocimiento Facial)
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS biometric_vault (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_login TEXT NOT NULL,
+            connection_id INTEGER,
+            connection_hash TEXT,
+            ip_address TEXT,
+            port INTEGER,
+            is_face_enabled BOOLEAN DEFAULT 1,
+            face_template TEXT NOT NULL,
+            clean_photo_path TEXT,
+            encrypted_credentials TEXT NOT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )",
+        [],
+    )
+    .map_err(|e| e.to_string())?;
+
+    // Migraciones silenciosas para biometric_vault
+    let _ = conn.execute("ALTER TABLE biometric_vault ADD COLUMN connection_id INTEGER", []);
+    let _ = conn.execute("ALTER TABLE biometric_vault ADD COLUMN connection_hash TEXT", []);
+    let _ = conn.execute("ALTER TABLE biometric_vault ADD COLUMN ip_address TEXT", []);
+    let _ = conn.execute("ALTER TABLE biometric_vault ADD COLUMN port INTEGER", []);
+
     Ok(())
 }
 

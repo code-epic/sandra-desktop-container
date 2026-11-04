@@ -1,0 +1,239 @@
+<div class="modal-backdrop fade-in" (keydown.escape)="close()">
+  <div class="modal-container glass-modal slide-up">
+    
+    <!-- Header -->
+    <div class="modal-header">
+      <div class="header-badge">
+        <i class="fas fa-shield-halved"></i>
+        <span>BÚNKER BIOMÉTRICO LOCAL</span>
+      </div>
+      <button class="btn-close-modal" (click)="close()" title="Cerrar">
+        <i class="fas fa-times"></i>
+      </button>
+    </div>
+
+    <!-- Error Toast -->
+    <div class="alert-box error fade-in" *ngIf="cameraError">
+      <i class="fas fa-triangle-exclamation"></i>
+      <span>{{ cameraError }}</span>
+    </div>
+
+    <!-- Modal Body -->
+    <div class="modal-content-body">
+
+      <!-- STEP 1 & 2: CAMERA AND SCANNING -->
+      <div *ngIf="currentStep === 'camera' || currentStep === 'scanning'" class="scanner-step-wrapper">
+        <h3 class="step-title">
+          {{ currentStep === 'camera' ? 'Registro Facial Biométrico' : 'Escaneando Facciones...' }}
+        </h3>
+        <p class="step-subtitle">{{ scanInstruction }}</p>
+
+        <!-- Viewfinder Oval Container -->
+        <div class="viewfinder-wrapper" [class.aligned]="isFaceAligned" [class.scanning]="currentStep === 'scanning'">
+          <video #videoPlayer autoplay playsinline muted class="camera-video"></video>
+          
+          <!-- Shutter Flash Overlay -->
+          <div class="shutter-flash" *ngIf="isShutterFlashing"></div>
+
+          <!-- Biometric Oval Overlay -->
+          <div class="oval-guide" [class.active-lock]="isFaceAligned">
+            <div class="scan-laser" *ngIf="currentStep === 'scanning'"></div>
+            <div class="corner top-left"></div>
+            <div class="corner top-right"></div>
+            <div class="corner bottom-left"></div>
+            <div class="corner bottom-right"></div>
+
+            <!-- Multi-Angle Radar Compass Dots (FaceID Experience) -->
+            <div class="radar-dot dot-up" [class.completed]="completedAngles.up" [class.active]="currentAngleStep === 3" *ngIf="currentStep === 'scanning'">
+              <i class="fas" [ngClass]="completedAngles.up ? 'fa-check' : 'fa-arrow-up'"></i>
+            </div>
+            <div class="radar-dot dot-left" [class.completed]="completedAngles.left" [class.active]="currentAngleStep === 1" *ngIf="currentStep === 'scanning'">
+              <i class="fas" [ngClass]="completedAngles.left ? 'fa-check' : 'fa-arrow-left'"></i>
+            </div>
+            <div class="radar-dot dot-right" [class.completed]="completedAngles.right" [class.active]="currentAngleStep === 2" *ngIf="currentStep === 'scanning'">
+              <i class="fas" [ngClass]="completedAngles.right ? 'fa-check' : 'fa-arrow-right'"></i>
+            </div>
+            <div class="radar-dot dot-center" [class.completed]="completedAngles.center" [class.active]="currentAngleStep === 0" *ngIf="currentStep === 'scanning'">
+              <i class="fas" [ngClass]="completedAngles.center ? 'fa-check' : 'fa-dot-circle'"></i>
+            </div>
+          </div>
+
+          <!-- Circular Progress Ring (Scanning) -->
+          <svg class="progress-ring" viewBox="0 0 120 120" *ngIf="currentStep === 'scanning'">
+            <circle class="progress-ring-track" cx="60" cy="60" r="54"></circle>
+            <circle class="progress-ring-fill" cx="60" cy="60" r="54"
+              [style.strokeDashoffset]="339.292 * (1 - scanProgress / 100)"></circle>
+          </svg>
+        </div>
+
+        <!-- Current Angle Countdown Bar -->
+        <div class="current-angle-progress-box" *ngIf="currentStep === 'scanning'">
+          <div class="angle-timer-track">
+            <div class="angle-timer-fill" [style.width.%]="currentAngleProgress"></div>
+          </div>
+          <span class="angle-timer-text">
+            <i class="fas fa-camera"></i> Capturando toma {{ currentAngleStep + 1 }} de 4 ({{ currentAngleProgress }}%)
+          </span>
+        </div>
+
+        <!-- Angle Badge Steps (FaceID style checklist) -->
+        <div class="angle-steps-grid" *ngIf="currentStep === 'scanning'">
+          <div class="angle-pill" [class.done]="completedAngles.center" [class.current]="currentAngleStep === 0">
+            <i class="fas" [ngClass]="completedAngles.center ? 'fa-circle-check text-success' : 'fa-user'"></i>
+            <span>1. Frontal</span>
+          </div>
+          <div class="angle-pill" [class.done]="completedAngles.left" [class.current]="currentAngleStep === 1">
+            <i class="fas" [ngClass]="completedAngles.left ? 'fa-circle-check text-success' : 'fa-arrow-turn-left'"></i>
+            <span>2. Izquierda</span>
+          </div>
+          <div class="angle-pill" [class.done]="completedAngles.right" [class.current]="currentAngleStep === 2">
+            <i class="fas" [ngClass]="completedAngles.right ? 'fa-circle-check text-success' : 'fa-arrow-turn-right'"></i>
+            <span>3. Derecha</span>
+          </div>
+          <div class="angle-pill" [class.done]="completedAngles.up" [class.current]="currentAngleStep === 3">
+            <i class="fas" [ngClass]="completedAngles.up ? 'fa-circle-check text-success' : 'fa-arrow-up'"></i>
+            <span>4. Arriba</span>
+          </div>
+        </div>
+
+        <!-- Progress Bar for Multi-Angle Scan -->
+        <div class="scan-progress-bar-container" *ngIf="currentStep === 'scanning'">
+          <div class="progress-info">
+            <span>Progreso Total del Modelo</span>
+            <span class="percentage">{{ scanProgress }}%</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" [style.width.%]="scanProgress"></div>
+          </div>
+        </div>
+
+        <!-- Step Actions -->
+        <div class="modal-footer-actions mt-20">
+          <button type="button" class="btn-secondary" (click)="close()">
+            Cancelar
+          </button>
+          
+          <button type="button" class="btn-primary" 
+            *ngIf="currentStep === 'camera'"
+            [disabled]="!isFaceAligned"
+            (click)="startScanningProcess()">
+            <i class="fas fa-camera"></i> Iniciar Escaneo Biométrico
+          </button>
+        </div>
+      </div>
+
+      <!-- STEP 3: CREDENTIALS CONFIRMATION (SEALING THE BUNKER) -->
+      <div *ngIf="currentStep === 'credentials'" class="credentials-step-wrapper fade-in">
+        <div class="shield-badge-center">
+          <div class="shield-glow-circle">
+            <i class="fas fa-lock"></i>
+          </div>
+        </div>
+
+        <h3 class="step-title">Sellar Búnker de Seguridad</h3>
+        <p class="step-subtitle">
+          Ingrese sus credenciales de acceso para cifrarlas de forma segura con su perfil facial.
+        </p>
+
+        <!-- Multi-Photo Biometric Model Ensemble Preview -->
+        <div class="biometric-model-ensemble-card">
+          <div class="ensemble-header">
+            <i class="fas fa-cubes-stacked text-success"></i>
+            <span>Modelo Biométrico Ensamblado (4 Ángulos)</span>
+          </div>
+          <div class="ensemble-photos-row">
+            <div class="ensemble-photo-col" *ngIf="anglePhotos.center || cleanPhotoBase64">
+              <img [src]="anglePhotos.center || cleanPhotoBase64" alt="Frontal" class="ensemble-img" />
+              <span class="ensemble-label"><i class="fas fa-check"></i> Frontal</span>
+            </div>
+            <div class="ensemble-photo-col" *ngIf="anglePhotos.left">
+              <img [src]="anglePhotos.left" alt="Izquierda" class="ensemble-img" />
+              <span class="ensemble-label"><i class="fas fa-check"></i> Izquierda</span>
+            </div>
+            <div class="ensemble-photo-col" *ngIf="anglePhotos.right">
+              <img [src]="anglePhotos.right" alt="Derecha" class="ensemble-img" />
+              <span class="ensemble-label"><i class="fas fa-check"></i> Derecha</span>
+            </div>
+            <div class="ensemble-photo-col" *ngIf="anglePhotos.up">
+              <img [src]="anglePhotos.up" alt="Arriba" class="ensemble-img" />
+              <span class="ensemble-label"><i class="fas fa-check"></i> Inclinado</span>
+            </div>
+          </div>
+        </div>
+
+        <form (ngSubmit)="saveToBunker()" class="bunker-form">
+          <div class="form-group-modern">
+            <label><i class="fas fa-user"></i> Usuario o Cuenta</label>
+            <input type="text" [(ngModel)]="username" name="bunker_username" required
+              placeholder="Ej. carlos.pena" class="styled-input" autocomplete="off" />
+          </div>
+
+          <div class="form-group-modern">
+            <label><i class="fas fa-key"></i> Contraseña del Sistema</label>
+            <div class="input-password-wrapper">
+              <input [type]="hidePassword ? 'password' : 'text'" [(ngModel)]="password" name="bunker_password" required
+                placeholder="••••••••••••" class="styled-input" autocomplete="current-password" />
+              <button type="button" class="btn-eye" (click)="hidePassword = !hidePassword">
+                <i class="fas" [ngClass]="hidePassword ? 'fa-eye-slash' : 'fa-eye'"></i>
+              </button>
+            </div>
+          </div>
+
+          <div class="security-note">
+            <i class="fas fa-info-circle"></i>
+            <span>Las credenciales se cifrarán localmente en SQLite con <strong>AES-256-GCM</strong> y solo se desbloquearán mediante coincidencia biométrica.</span>
+          </div>
+
+          <div class="modal-footer-actions mt-24">
+            <button type="button" class="btn-secondary" (click)="close()" [disabled]="isSaving">
+              Cancelar
+            </button>
+            <button type="submit" class="btn-primary" [disabled]="!username.trim() || !password || isSaving">
+              <i class="fas" [ngClass]="isSaving ? 'fa-spinner fa-spin' : 'fa-shield-halved'"></i>
+              <span>{{ isSaving ? 'Sellando Búnker...' : 'Guardar y Activar' }}</span>
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <!-- STEP 4: SUCCESS -->
+      <div *ngIf="currentStep === 'success'" class="success-step-wrapper fade-in">
+        <div class="success-icon-animated">
+          <i class="fas fa-circle-check"></i>
+        </div>
+
+        <h3 class="step-title text-success">¡Reconocimiento Facial Configurado!</h3>
+        <p class="step-subtitle">
+          El búnker local ha sido sellado con éxito para el usuario <strong>{{ savedProfile?.user_login }}</strong>.
+        </p>
+
+        <div class="success-card">
+          <div class="avatar-ring" *ngIf="savedProfile?.clean_photo_base64 || cleanPhotoBase64">
+            <img [src]="savedProfile?.clean_photo_base64 || cleanPhotoBase64" alt="Foto Limpia" class="success-avatar" />
+          </div>
+          <div class="success-details">
+            <div class="detail-row">
+              <span class="label"><i class="fas fa-user-check"></i> Usuario:</span>
+              <span class="value">{{ savedProfile?.user_login }}</span>
+            </div>
+            <div class="detail-row">
+              <span class="label"><i class="fas fa-shield-virus"></i> Cifrado:</span>
+              <span class="value text-accent">AES-256-GCM (Búnker SQLite)</span>
+            </div>
+            <div class="detail-row">
+              <span class="label"><i class="fas fa-image"></i> Foto limpia:</span>
+              <span class="value text-success">Guardada en Disco</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-footer-actions mt-24">
+          <button type="button" class="btn-primary full-width" (click)="close()">
+            <i class="fas fa-check"></i> Finalizar y Cerrar
+          </button>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>

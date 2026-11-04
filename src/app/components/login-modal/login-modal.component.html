@@ -46,83 +46,178 @@
 
             <!-- STEP 2: LOGIN OR TOTP -->
             <ng-container *ngIf="!showConnectionSelector">
-                <!-- Header Icon -->
-                <div class="modal-visual-header info-header" *ngIf="!showTotpSection">
-                    <div class="icon-pulse-wrapper info-pulse" *ngIf="!verifying">
-                        <i class="fas fa-fingerprint"></i>
+
+                <!-- VOICE GREETING & AUDIO WAVE ANIMATION (Bienvenida por Voz Femenina) -->
+                <ng-container *ngIf="isVoiceGreetingActive">
+                    <div class="modal-visual-header success-header" style="margin-bottom: 8px;">
+                        <div class="icon-pulse-wrapper success-pulse">
+                            <i class="fas fa-volume-high"></i>
+                        </div>
                     </div>
-                    <!-- Verification / Success Pulse -->
-                    <div class="icon-pulse-wrapper" [class.info-pulse]="verifying && !verified"
-                        [class.success-pulse]="verified" *ngIf="verifying">
-                        <i class="fas" [class.fa-circle-notch]="verifying && !verified"
-                            [class.fa-spin]="verifying && !verified" [class.fa-check]="verified"></i>
+
+                    <h3 class="modal-title-clean text-success" style="margin-bottom: 4px;">
+                        ¡Acceso Biométrico Autorizado!
+                    </h3>
+                    <p class="modal-msg-clean" style="margin-bottom: 20px;">
+                        {{ voiceGreetingText }}
+                    </p>
+
+                    <!-- Speaking Audio Wave Visualizer Animation -->
+                    <div class="voice-assistant-card fade-in">
+                        <div class="voice-orb-halo">
+                            <i class="fas fa-microphone-lines"></i>
+                        </div>
+                        <div class="audio-wave-bars">
+                            <span class="bar bar-1"></span>
+                            <span class="bar bar-2"></span>
+                            <span class="bar bar-3"></span>
+                            <span class="bar bar-4"></span>
+                            <span class="bar bar-5"></span>
+                            <span class="bar bar-6"></span>
+                            <span class="bar bar-7"></span>
+                        </div>
+                        <div class="voice-status-text">
+                            <i class="fas fa-circle-notch fa-spin"></i>
+                            <span>Iniciando sesión segura...</span>
+                        </div>
                     </div>
-                </div>
-
-                <h3 class="modal-title-clean" *ngIf="!showTotpSection" [class.text-success]="verified">
-                    <ng-container *ngIf="!verifying">Acceso Requerido</ng-container>
-                    <ng-container *ngIf="verifying && !verified">Autenticando...</ng-container>
-                    <ng-container *ngIf="verified">Acceso Autorizado</ng-container>
-                </h3>
-
-                <p class="modal-msg-clean" *ngIf="!showTotpSection && !verifying">
-                    Ingrese sus credenciales para habilitar la interfaz.
-                    <br><span class="sub-text">Conexión a {{ ipAddress }} : {{ port }}</span>
-                </p>
-
-                <ng-container *ngIf="!showTotpSection && !verifying">
-                    <form role="form" #form="ngForm" (ngSubmit)="login()" style="margin-top: 15px; padding: 0 50px;">
-                        <div class="input-group custom-input-group mb-4"
-                            style="padding: 10px 16px; border-radius: 12px;">
-                            <div class="input-group-prepend">
-                                <span class="input-group-text"><i class="fas fa-user-shield"></i></span>
-                            </div>
-                            <input class="form-control" placeholder="Escriba su Usuario" name="usuario" type="text"
-                                [(ngModel)]="usuario" required autocomplete="off"
-                                autocapitalize="none" autocorrect="off" spellcheck="false"
-                                style="width: 100%; border: none; background: transparent; outline: none; font-size: 0.95rem; box-shadow: none; padding: 0; text-transform: none !important;">
-                        </div>
-
-                        <div class="input-group custom-input-group mb-4"
-                            style="display: flex; padding: 10px 16px; border-radius: 12px; position: relative;">
-                            <div class="input-group-prepend">
-                                <span class="input-group-text"><i class="fas fa-key"></i></span>
-                            </div>
-                            <input class="form-control" placeholder="Escriba su Contraseña" name="clave"
-                                [type]="isHidden ? 'password' : 'text'" [(ngModel)]="clave" required
-                                autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false"
-                                style="flex: 1; border: none; background: transparent; outline: none; font-size: 0.95rem; box-shadow: none; padding: 0; padding-right: 35px; text-transform: none !important;">
-                            <div class="password-eye-icon cursor-pointer" (click)="isHidden = !isHidden"
-                                style="position: absolute; right: 16px; display: flex; align-items: center; justify-content: center; height: 100%; top: 0; color: #64748b;">
-                                <i class="fas" [class.fa-eye-slash]="isHidden" [class.fa-eye]="!isHidden"></i>
-                            </div>
-                        </div>
-
-                        <div class="modal-actions-spread" style="margin-top: 40px; padding: 0;">
-                            <button type="submit" class="btn-modal-acept" [disabled]="loading || !form.valid"
-                                style="flex: 1; padding: 10px 20px; font-size: 0.9rem; border-radius: 10px;">
-                                <span *ngIf="!loading">Ingresar</span>
-                                <span *ngIf="loading"><i class="fas fa-spinner fa-spin"></i> Validando</span>
-                            </button>
-                            <button type="button" class="btn-modal-cancel" (click)="closeModal()"
-                                style="flex: 1; padding: 10px 20px; font-size: 0.9rem; border-radius: 10px;">
-                                Cancelar
-                            </button>
-                        </div>
-                        <div class="change-connection-wrapper" *ngIf="connections && connections.length > 0" 
-                             style="text-align: center; margin-top: 20px; border-top: 1px dashed #e2e8f0; padding-top: 15px;">
-                            <a (click)="backToConnectionSelector()" 
-                               style="color: #2e7d32; cursor: pointer; font-size: 0.85rem; font-weight: 600; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; transition: color 0.2s;">
-                                <i class="fas fa-network-wired"></i> Cambiar de conexión
-                            </a>
-                        </div>
-                    </form>
                 </ng-container>
 
-                <!-- Loading Template -->
-                <p class="modal-msg-clean" *ngIf="verifying && !showTotpSection">
-                    <span class="sub-text">Validando identidad en servidor y sincronizando...</span>
-                </p>
+                <!-- FACE ID SCANNER MODE (Smartphone / FaceID Experience) -->
+                <ng-container *ngIf="isFaceIdActive && !showTotpSection && !verifying && !isVoiceGreetingActive">
+                    <div class="modal-visual-header info-header" style="margin-bottom: 8px;">
+                        <div class="faceid-badge-pill" [class.unrecognized-pill]="isFaceUnrecognized">
+                            <i class="fas" [ngClass]="isFaceUnrecognized ? 'fa-triangle-exclamation' : 'fa-face-viewfinder'"></i>
+                            <span>{{ isFaceUnrecognized ? 'NO RECONOCIDO' : 'RECONOCIMIENTO FACIAL' }}</span>
+                        </div>
+                    </div>
+
+                    <h3 class="modal-title-clean" style="margin-bottom: 4px;" [class.text-danger]="isFaceUnrecognized">
+                        {{ isFaceUnrecognized ? 'Persona No Reconocida' : 'Identificación Biométrica' }}
+                    </h3>
+                    <p class="modal-msg-clean" style="margin-bottom: 16px;" [class.text-danger-sub]="isFaceUnrecognized">
+                        {{ faceScanStatus }}
+                    </p>
+
+                    <!-- Face ID Viewfinder Oval -->
+                    <div class="faceid-scanner-box" [class.aligned]="faceScanAligned && !isFaceUnrecognized" [class.unrecognized]="isFaceUnrecognized">
+                        <video #faceVideo autoplay playsinline muted class="faceid-video"></video>
+                        <div class="faceid-laser-scanner" [class.laser-unrecognized]="isFaceUnrecognized"></div>
+                        <div class="faceid-corners"></div>
+                        <div class="faceid-avatar-target" *ngIf="faceProfileFound?.clean_photo_base64">
+                            <img [src]="faceProfileFound?.clean_photo_base64" alt="Usuario" class="faceid-target-avatar" />
+                        </div>
+                    </div>
+
+                    <!-- Actions -->
+                    <div class="modal-actions-spread mt-20" style="padding: 0 40px;">
+                        <button type="button" class="btn-modal-cancel" (click)="toggleFaceIdMode(false)"
+                            style="flex: 1; padding: 10px 16px; font-size: 0.85rem; border-radius: 10px;">
+                            <i class="fas fa-key"></i> Usar Contraseña
+                        </button>
+                        <button type="button" class="btn-modal-cancel" (click)="closeModal()"
+                            style="padding: 10px 16px; font-size: 0.85rem; border-radius: 10px;">
+                            Cancelar
+                        </button>
+                    </div>
+
+                    <div class="change-connection-wrapper" *ngIf="connections && connections.length > 0" 
+                         style="text-align: center; margin-top: 15px; border-top: 1px dashed #e2e8f0; padding-top: 12px;">
+                        <a (click)="backToConnectionSelector()" 
+                           style="color: #2e7d32; cursor: pointer; font-size: 0.82rem; font-weight: 600; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;">
+                            <i class="fas fa-network-wired"></i> Cambiar de conexión
+                        </a>
+                    </div>
+                </ng-container>
+
+                <!-- MANUAL PASSWORD LOGIN MODE -->
+                <ng-container *ngIf="!isFaceIdActive && !showTotpSection && !isVoiceGreetingActive">
+                    <!-- Header Icon -->
+                    <div class="modal-visual-header info-header" *ngIf="!showTotpSection">
+                        <div class="icon-pulse-wrapper info-pulse" *ngIf="!verifying">
+                            <i class="fas fa-fingerprint"></i>
+                        </div>
+                        <!-- Verification / Success Pulse -->
+                        <div class="icon-pulse-wrapper" [class.info-pulse]="verifying && !verified"
+                            [class.success-pulse]="verified" *ngIf="verifying">
+                            <i class="fas" [class.fa-circle-notch]="verifying && !verified"
+                                [class.fa-spin]="verifying && !verified" [class.fa-check]="verified"></i>
+                        </div>
+                    </div>
+
+                    <h3 class="modal-title-clean" *ngIf="!showTotpSection" [class.text-success]="verified">
+                        <ng-container *ngIf="!verifying">Acceso Requerido</ng-container>
+                        <ng-container *ngIf="verifying && !verified">Autenticando...</ng-container>
+                        <ng-container *ngIf="verified">Acceso Autorizado</ng-container>
+                    </h3>
+
+                    <p class="modal-msg-clean" *ngIf="!showTotpSection && !verifying">
+                        Ingrese sus credenciales para habilitar la interfaz.
+                        <br><span class="sub-text">Conexión a {{ ipAddress }} : {{ port }}</span>
+                    </p>
+
+                    <ng-container *ngIf="!showTotpSection && !verifying">
+                        <form role="form" #form="ngForm" (ngSubmit)="login()" style="margin-top: 15px; padding: 0 50px;">
+                            <div class="input-group custom-input-group mb-4"
+                                style="padding: 10px 16px; border-radius: 12px;">
+                                <div class="input-group-prepend">
+                                    <span class="input-group-text"><i class="fas fa-user-shield"></i></span>
+                                </div>
+                                <input class="form-control" placeholder="Escriba su Usuario" name="usuario" type="text"
+                                    [(ngModel)]="usuario" required autocomplete="off"
+                                    autocapitalize="none" autocorrect="off" spellcheck="false"
+                                    style="width: 100%; border: none; background: transparent; outline: none; font-size: 0.95rem; box-shadow: none; padding: 0; text-transform: none !important;">
+                            </div>
+
+                            <div class="input-group custom-input-group mb-4"
+                                style="display: flex; padding: 10px 16px; border-radius: 12px; position: relative;">
+                                <div class="input-group-prepend">
+                                    <span class="input-group-text"><i class="fas fa-key"></i></span>
+                                </div>
+                                <input class="form-control" placeholder="Escriba su Contraseña" name="clave"
+                                    [type]="isHidden ? 'password' : 'text'" [(ngModel)]="clave" required
+                                    autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false"
+                                    style="flex: 1; border: none; background: transparent; outline: none; font-size: 0.95rem; box-shadow: none; padding: 0; padding-right: 35px; text-transform: none !important;">
+                                <div class="password-eye-icon cursor-pointer" (click)="isHidden = !isHidden"
+                                    style="position: absolute; right: 16px; display: flex; align-items: center; justify-content: center; height: 100%; top: 0; color: #64748b;">
+                                    <i class="fas" [class.fa-eye-slash]="isHidden" [class.fa-eye]="!isHidden"></i>
+                                </div>
+                            </div>
+
+                            <div class="modal-actions-spread" style="margin-top: 30px; padding: 0;">
+                                <button type="submit" class="btn-modal-acept" [disabled]="loading || !form.valid"
+                                    style="flex: 1; padding: 10px 20px; font-size: 0.9rem; border-radius: 10px;">
+                                    <span *ngIf="!loading">Ingresar</span>
+                                    <span *ngIf="loading"><i class="fas fa-spinner fa-spin"></i> Validando</span>
+                                </button>
+                                <button type="button" class="btn-modal-cancel" (click)="closeModal()"
+                                    style="flex: 1; padding: 10px 20px; font-size: 0.9rem; border-radius: 10px;">
+                                    Cancelar
+                                </button>
+                            </div>
+
+                            <!-- Botón de Reconocimiento Facial si está disponible -->
+                            <div class="faceid-trigger-row" *ngIf="isFaceIdAvailable" style="text-align: center; margin-top: 14px;">
+                                <button type="button" class="btn-trigger-faceid" (click)="toggleFaceIdMode(true)">
+                                    <i class="fas fa-face-viewfinder"></i> Iniciar con Reconocimiento Facial
+                                </button>
+                            </div>
+
+                            <div class="change-connection-wrapper" *ngIf="connections && connections.length > 0" 
+                                 style="text-align: center; margin-top: 16px; border-top: 1px dashed #e2e8f0; padding-top: 12px;">
+                                <a (click)="backToConnectionSelector()" 
+                                   style="color: #2e7d32; cursor: pointer; font-size: 0.85rem; font-weight: 600; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; transition: color 0.2s;">
+                                    <i class="fas fa-network-wired"></i> Cambiar de conexión
+                                </a>
+                            </div>
+                        </form>
+                    </ng-container>
+
+                    <!-- Loading Template -->
+                    <p class="modal-msg-clean" *ngIf="verifying && !showTotpSection">
+                        <span class="sub-text">Validando identidad en servidor y sincronizando...</span>
+                    </p>
+                </ng-container>
 
                 <!-- TOTP Block -->
                 <ng-container *ngIf="showTotpSection">

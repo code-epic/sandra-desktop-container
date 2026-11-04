@@ -69,12 +69,20 @@ pub fn reset_database(state: tauri::State<'_, crate::storage::DbState>) -> Resul
     // 1. Eliminar todas las tablas
     conn.execute_batch(
         "
+        DROP TABLE IF EXISTS biometric_vault;
         DROP TABLE IF EXISTS connections;
         DROP TABLE IF EXISTS desktop_apps;
         DROP TABLE IF EXISTS app_logs;
         DROP TABLE IF EXISTS system_events;
         DROP TABLE IF EXISTS config;
-        DROP TABLE IF EXISTS desktop_apps;
+        DROP TABLE IF EXISTS authorization_tickets;
+        DROP TABLE IF EXISTS high_security;
+        DROP TABLE IF EXISTS chat_history;
+        DROP TABLE IF EXISTS document_history;
+        DROP TABLE IF EXISTS security_mailbox;
+        DROP TABLE IF EXISTS security_config;
+        DROP TABLE IF EXISTS security_proxy_routes;
+        DROP TABLE IF EXISTS sync_metadata;
     ",
     )
     .map_err(|e| e.to_string())?;

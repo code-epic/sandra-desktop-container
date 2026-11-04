@@ -856,8 +856,8 @@ export class AppComponent implements OnInit, DoCheck {
 
   async activateConnectionGlobal(conn: any) {
     if (this.activeConnection && this.activeConnection.id === conn.id) {
-      // Si ya está activa y pulsamos, forzamos el prompt de login para permitir cambiar de usuario o re-autenticar
-      this.checkAndPromptJwt(true);
+      // Si ya está activa y pulsamos, forzamos el prompt de login directamente
+      this.checkAndPromptJwt(true, true);
       return;
     }
 
@@ -867,9 +867,6 @@ export class AppComponent implements OnInit, DoCheck {
         await this.performLocalLogout();
       }
 
-      // Deactivate previous if any? connect_to_server handles this in DB.
-      // We invoke connect_to_server which sets is_connected=1 and starts WSS.
-
       // Optimistic UI update
       this.activeConnection = conn;
       localStorage.setItem("active_connection", JSON.stringify(conn));
@@ -878,8 +875,8 @@ export class AppComponent implements OnInit, DoCheck {
       // Refresh list to sync is_connected flags from DB
       await this.loadConnections();
 
-      // Forzar el prompt de login tras una conexión manual exitosa
-      this.checkAndPromptJwt(true);
+      // Forzar el prompt de login directo tras una conexión manual exitosa
+      this.checkAndPromptJwt(true, true);
     } catch (e) {
       console.error("Error activating connection", e);
       this.showModal("Error", "Error al activar conexión: " + e);

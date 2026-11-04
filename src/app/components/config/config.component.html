@@ -212,6 +212,72 @@
                   </div>
                 </div>
               </div>
+
+              <div class="section-divider-dotted"></div>
+
+              <!-- Sección: Reconocimiento Facial (Modo Local) -->
+              <div class="security-sub-section">
+                <div class="section-header-flex">
+                  <h4><i class="fas fa-face-smile"></i> Reconocimiento Facial (Modo Local)</h4>
+                  <span class="badge-status-pill" [ngClass]="biometricProfile ? (biometricProfile.is_face_enabled ? 'active' : 'paused') : 'inactive'">
+                    <i class="fas" [ngClass]="biometricProfile ? (biometricProfile.is_face_enabled ? 'fa-check' : 'fa-pause') : 'fa-circle-xmark'"></i>
+                    {{ biometricProfile ? (biometricProfile.is_face_enabled ? 'Activo' : 'Pausado') : 'No configurado' }}
+                  </span>
+                </div>
+                <p class="section-desc">
+                  Permite autenticar su identidad en el escritorio mediante la cámara local y desbloquear el búnker seguro de credenciales con cifrado <strong>AES-256-GCM</strong>.
+                </p>
+
+                <!-- Tarjeta de Estado del Rostro -->
+                <div class="biometric-status-card" *ngIf="biometricProfile">
+                  <div class="biometric-user-meta">
+                    <div class="biometric-avatar-badge" (click)="toggleCleanPhotoPreview()" title="Ver foto limpia principal">
+                      <img *ngIf="biometricProfile.clean_photo_base64" [src]="biometricProfile.clean_photo_base64" alt="Foto limpia" class="bio-avatar-img" />
+                      <i *ngIf="!biometricProfile.clean_photo_base64" class="fas fa-user-circle bio-avatar-placeholder"></i>
+                      <div class="avatar-lens-overlay"><i class="fas fa-search-plus"></i></div>
+                    </div>
+                    <div class="biometric-info-col">
+                      <div class="bio-user-title">
+                        <span>{{ biometricProfile.user_login }}</span>
+                        <span class="bio-secure-badge"><i class="fas fa-shield-alt"></i> Búnker Sellado</span>
+                      </div>
+                      <div class="bio-timestamp">
+                        <i class="fas fa-calendar-check"></i> Registrado localmente
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="biometric-controls-row">
+                    <label class="toggle-switch-compact">
+                      <input type="checkbox" [checked]="biometricProfile.is_face_enabled" (change)="toggleBiometricStatus($event)">
+                      <span class="toggle-label-text">Habilitar en Inicio de Sesión</span>
+                    </label>
+
+                    <div class="btn-group-bio">
+                      <button type="button" class="btn-bio-action" (click)="openFaceEnrollModal()" title="Re-escanear facciones">
+                        <i class="fas fa-sync-alt"></i> Re-escanear
+                      </button>
+                      <button type="button" class="btn-bio-action danger" (click)="deleteBiometricProfile()" title="Eliminar datos biométricos">
+                        <i class="fas fa-trash-alt"></i>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Estado Inicial: Sin Configurar -->
+                <div class="biometric-empty-card" *ngIf="!biometricProfile && !isBiometricLoading">
+                  <div class="bio-empty-icon">
+                    <i class="fas fa-camera-rotate"></i>
+                  </div>
+                  <div class="bio-empty-details">
+                    <h5>Sin registro biométrico activo</h5>
+                    <p>Escanee su rostro desde diferentes ángulos y genere la fotografía limpia principal para habilitar el acceso biométrico rápido.</p>
+                  </div>
+                  <button type="button" class="btn-enroll-face" (click)="openFaceEnrollModal()">
+                    <i class="fas fa-id-card-clip"></i> Configurar Rostro
+                  </button>
+                </div>
+              </div>
             
           </div>
 
@@ -538,6 +604,52 @@
           <i class="fas fa-check"></i> Aceptar
         </button>
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL DE ENROLAMIENTO FACIAL -->
+<app-face-enroll-modal *ngIf="showFaceEnrollModal"
+  [initialUsername]="getCurrentUserLogin()"
+  [connectionId]="activeConnection?.id"
+  [connectionHash]="activeConnection?.hash"
+  [ipAddress]="activeConnection?.ip_address"
+  [port]="activeConnection?.port"
+  (onSaved)="onFaceEnrollSaved($event)"
+  (onClose)="closeFaceEnrollModal()">
+</app-face-enroll-modal>
+
+<!-- MODAL DE VISUALIZACIÓN DE FOTOGRAFÍA LIMPIA PRINCIPAL -->
+<div class="modal-backdrop-clean-photo fade-in" *ngIf="showCleanPhotoPreviewModal && biometricProfile?.clean_photo_base64" (click)="toggleCleanPhotoPreview()">
+  <div class="clean-photo-modal-card slide-up" (click)="$event.stopPropagation()">
+    <div class="photo-modal-header">
+      <div class="photo-title">
+        <i class="fas fa-id-badge"></i>
+        <span>Fotografía Limpia Principal</span>
+      </div>
+      <button class="btn-close-preview" (click)="toggleCleanPhotoPreview()">
+        <i class="fas fa-times"></i>
+      </button>
+    </div>
+    <div class="photo-modal-body">
+      <div class="portrait-display-frame">
+        <img [src]="biometricProfile?.clean_photo_base64" alt="Fotografía Limpia" class="portrait-full-img" />
+      </div>
+      <div class="photo-meta-info">
+        <div class="meta-item">
+          <span class="meta-label">Usuario:</span>
+          <span class="meta-val">{{ biometricProfile?.user_login }}</span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-label">Ruta Local:</span>
+          <span class="meta-val-path" [title]="biometricProfile?.clean_photo_path">{{ biometricProfile?.clean_photo_path || 'Guardada en Búnker' }}</span>
+        </div>
+      </div>
+    </div>
+    <div class="photo-modal-footer">
+      <button class="btn-primary-preview" (click)="toggleCleanPhotoPreview()">
+        <i class="fas fa-check"></i> Entendido
+      </button>
     </div>
   </div>
 </div>
