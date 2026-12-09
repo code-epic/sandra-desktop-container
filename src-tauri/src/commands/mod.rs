@@ -6,6 +6,7 @@ pub mod file_upload;
 pub mod gpg;
 pub mod handler_error;
 pub mod history;
+pub mod keys;
 pub mod monitor;
 pub mod pdf;
 pub mod security;

@@ -15,6 +15,12 @@ pub struct WsStatus(pub Mutex<String>);
 pub struct LoaderReady(pub std::sync::Mutex<bool>);
 pub struct UpdatingState(pub std::sync::Mutex<bool>);
 
+/// DEK desbloqueada de la bóveda `sandra_crypt_passwd`.
+///
+/// Vive **solo** en Rust en memoria; nunca se expone al frontend. Al bloquear
+/// se hace `take()` y `Zeroizing`/`ZeroizeOnDrop` limpia el contenido.
+pub struct KeysSession(pub std::sync::Mutex<Option<zeroize::Zeroizing<[u8; 32]>>>);
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -55,6 +61,7 @@ pub fn run() {
             app.manage(WsStatus(Mutex::new("disconnected".to_string())));
             app.manage(LoaderReady(std::sync::Mutex::new(false)));
             app.manage(UpdatingState(std::sync::Mutex::new(false)));
+            app.manage(KeysSession(std::sync::Mutex::new(None)));
 
             // FALLBACK DE SEGURIDAD PARA WINDOWS:
             // Si por alguna razón el frontend falla al cerrar el splash, 
@@ -181,7 +188,26 @@ pub fn run() {
             commands::biometrics::delete_biometric_profile,
             commands::biometrics::get_all_biometric_profiles,
             commands::biometrics::get_biometric_clean_photo,
-            commands::biometrics::clear_biometric_vault
+            commands::biometrics::clear_biometric_vault,
+            // Keys / Vault Module (sandra_crypt_passwd)
+            commands::keys::keys_vault_status,
+            commands::keys::keys_vault_init,
+            commands::keys::keys_vault_unlock,
+            commands::keys::keys_vault_lock,
+            commands::keys::keys_list,
+            commands::keys::keys_generate,
+            commands::keys::keys_save,
+            commands::keys::keys_get,
+            commands::keys::keys_delete,
+            commands::keys::keys_verify,
+            commands::keys::keys_save_file,
+            commands::keys::keys_extract_file,
+            commands::keys::keys_view_file,
+            commands::keys::keys_delete_file,
+            commands::keys::keys_export_vault,
+            commands::keys::keys_export_signing_key,
+            commands::keys::keys_import_vault,
+            commands::keys::keys_recover
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

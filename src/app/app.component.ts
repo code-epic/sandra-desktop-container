@@ -45,6 +45,7 @@ import { StorageComponent } from "./components/storage/storage.component";
 import { InspectorComponent } from "./components/inspector/inspector.component";
 import { ConfigComponent } from "./components/config/config.component";
 import { AppsComponent } from "./pages/apps/apps.component";
+import { KeysComponent } from "./pages/keys/keys.component";
 import { DesktopAppsService } from "./core/services/desktop-apps.service";
 import { ChatComponent } from "./pages/chat/chat.component";
 import { ProyectosComponent } from "./pages/proyectos/proyectos.component";
@@ -89,6 +90,7 @@ interface DesktopApp {
     InspectorComponent,
     ConfigComponent,
     AppsComponent,
+    KeysComponent,
     ChatComponent,
     ProyectosComponent,
     SecureViewerComponent,
@@ -3045,6 +3047,7 @@ export class AppComponent implements OnInit, DoCheck {
       "monitor",
       "proyectos",
       "apps",
+      "keys",
       "secure-viewer",
     ];
     return !!(
@@ -3140,6 +3143,10 @@ export class AppComponent implements OnInit, DoCheck {
   updateTitle(tabId: string) {
     if (tabId === "dashboard") {
       this.titleService.setTitle("Sandra Desktop Container");
+      return;
+    }
+    if (tabId === "keys") {
+      this.titleService.setTitle("Bóveda de Claves - Sandra DC");
       return;
     }
     const tabs = this.appState.getTabsSnapshot();

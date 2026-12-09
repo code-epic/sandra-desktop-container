@@ -21,6 +21,9 @@
         <div class="nav-item" [class.active]="(activeTab$ | async) === 'apps'" (click)="setActive('apps')">
             <i class="fas fa-globe"></i> <span>Aplicaciones</span>
         </div>
+        <div class="nav-item" [class.active]="(activeTab$ | async) === 'keys'" (click)="setActive('keys')">
+            <i class="fas fa-key"></i> <span>Bóveda de Claves</span>
+        </div>
 
         <!-- Items PROTEGIDOS — requieren JWT -->
         <div class="nav-item nav-item-protected"
