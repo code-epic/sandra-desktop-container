@@ -30,6 +30,12 @@
         <button [class.active]="activeConfigTab === 'connections'" (click)="activeConfigTab = 'connections'">
           <i class="fas fa-plug sidebar-icon"></i> Conexiones
         </button>
+        <button [class.active]="activeConfigTab === 'audio'" (click)="activeConfigTab = 'audio'">
+          <i class="fas fa-volume-up sidebar-icon"></i> Voz y Sonidos
+        </button>
+        <button [class.active]="activeConfigTab === 'projects'" (click)="activeConfigTab = 'projects'">
+          <i class="fas fa-project-diagram sidebar-icon"></i> Perfil / Proyectos
+        </button>
       </div>
       <div class="config-content">
         <!-- Logs Tab -->
@@ -240,6 +246,13 @@
                       <div class="bio-user-title">
                         <span>{{ biometricProfile.user_login }}</span>
                         <span class="bio-secure-badge"><i class="fas fa-shield-alt"></i> Búnker Sellado</span>
+                        <span class="bio-secure-badge" *ngIf="(biometricProfile.template_version || 1) >= 3">
+                          <i class="fas fa-eye"></i> v3 · Vida Activa
+                        </span>
+                        <span class="bio-legacy-badge" *ngIf="(biometricProfile.template_version || 1) < 3"
+                          title="Se recomienda re-escanear para activar landmarks 68 completos y anti-spoofing v3">
+                          <i class="fas fa-triangle-exclamation"></i> Modelo v{{ biometricProfile.template_version || 1 }} · Migrar
+                        </span>
                       </div>
                       <div class="bio-timestamp">
                         <i class="fas fa-calendar-check"></i> Registrado localmente
@@ -587,6 +600,401 @@
           </div>
         </div>
 
+        <!-- TAB: VOZ Y SONIDOS -->
+        <div *ngIf="activeConfigTab === 'audio'" class="tab-pane fade-in audio-config-pane">
+          <div class="tab-header-flex">
+            <div>
+              <h3>Voz y Sonidos del Sistema</h3>
+              <p class="tab-subtitle">Personaliza el tono femenino de Sandra y descarga o configura alertas acústicas.</p>
+            </div>
+            <button class="btn-audio-secondary" (click)="resetAudioDefaults()" title="Restaurar valores predeterminados">
+              <i class="fas fa-undo"></i> Restaurar
+            </button>
+          </div>
+
+          <!-- SECCIÓN DE VOZ FEMENINA -->
+          <div class="audio-section-card">
+            <div class="audio-card-header">
+              <div class="audio-card-title">
+                <i class="fas fa-microphone-alt"></i>
+                <div>
+                  <h4>Asistente de Voz (Femenina Suave)</h4>
+                  <span>Ajusta la calidez, timbre y velocidad de la voz de bienvenida.</span>
+                </div>
+              </div>
+              <label class="switch-toggle">
+                <input type="checkbox" [checked]="audioSettings.voiceEnabled"
+                  (change)="updateAudioField({ voiceEnabled: $any($event.target).checked })" />
+                <span class="slider-round"></span>
+              </label>
+            </div>
+
+            <div class="voice-tone-grid" [class.audio-disabled]="!audioSettings.voiceEnabled">
+              <button type="button" *ngFor="let tone of voiceTonePresets"
+                class="voice-tone-card"
+                [class.selected]="audioSettings.voiceTone === tone.id"
+                (click)="selectVoiceTone(tone.id)">
+                <div class="tone-card-top">
+                  <span class="tone-label">{{ tone.label }}</span>
+                  <i class="fas fa-check-circle tone-check" *ngIf="audioSettings.voiceTone === tone.id"></i>
+                </div>
+                <p class="tone-desc">{{ tone.description }}</p>
+              </button>
+            </div>
+
+            <div class="voice-controls-panel" [class.audio-disabled]="!audioSettings.voiceEnabled">
+              <div class="voice-select-row">
+                <label for="voiceSelect">Voz del sistema</label>
+                <select id="voiceSelect" class="audio-select"
+                  [ngModel]="audioSettings.voiceName"
+                  (ngModelChange)="updateAudioField({ voiceName: $event })">
+                  <option value="">Automática (Mejor voz femenina en español)</option>
+                  <option *ngFor="let v of availableSpanishVoices" [value]="v.name">
+                    {{ v.name }} ({{ v.lang }})
+                  </option>
+                </select>
+              </div>
+
+              <div class="voice-sliders-grid">
+                <div class="slider-item">
+                  <div class="slider-label-row">
+                    <span>Suavidad / Tono</span>
+                    <strong>{{ audioSettings.voicePitch | number:'1.2-2' }}</strong>
+                  </div>
+                  <input type="range" min="0.88" max="1.20" step="0.01"
+                    [ngModel]="audioSettings.voicePitch"
+                    (ngModelChange)="updateAudioField({ voicePitch: +$event })" />
+                </div>
+                <div class="slider-item">
+                  <div class="slider-label-row">
+                    <span>Ritmo</span>
+                    <strong>{{ audioSettings.voiceRate | number:'1.2-2' }}x</strong>
+                  </div>
+                  <input type="range" min="0.80" max="1.20" step="0.01"
+                    [ngModel]="audioSettings.voiceRate"
+                    (ngModelChange)="updateAudioField({ voiceRate: +$event })" />
+                </div>
+                <div class="slider-item">
+                  <div class="slider-label-row">
+                    <span>Volumen</span>
+                    <strong>{{ (audioSettings.voiceVolume * 100) | number:'1.0-0' }}%</strong>
+                  </div>
+                  <input type="range" min="0.1" max="1.0" step="0.05"
+                    [ngModel]="audioSettings.voiceVolume"
+                    (ngModelChange)="updateAudioField({ voiceVolume: +$event })" />
+                </div>
+              </div>
+
+              <div class="voice-test-row">
+                <input type="text" class="voice-sample-input" [(ngModel)]="voiceSampleText"
+                  placeholder="Frase de prueba..." />
+                <button type="button" class="btn-voice-test" (click)="testVoice()">
+                  <i class="fas fa-play"></i> Probar Voz
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- SECCIÓN DE SONIDOS CONFIGURABLES Y DESCARGABLES -->
+          <div class="audio-section-card">
+            <div class="audio-card-header">
+              <div class="audio-card-title">
+                <i class="fas fa-music"></i>
+                <div>
+                  <h4>Biblioteca y Alertas Acústicas</h4>
+                  <span>Configura, prueba, sube o descarga en .WAV los sonidos de cada evento.</span>
+                </div>
+              </div>
+              <div class="audio-header-actions">
+                <button type="button" class="btn-pack-download" (click)="downloadAllSounds()" [disabled]="isDownloadingPack">
+                  <i class="fas" [ngClass]="isDownloadingPack ? 'fa-spinner fa-spin' : 'fa-file-audio'"></i>
+                  {{ isDownloadingPack ? 'Generando...' : 'Descargar Pack .WAV' }}
+                </button>
+                <label class="switch-toggle">
+                  <input type="checkbox" [checked]="audioSettings.soundsEnabled"
+                    (change)="updateAudioField({ soundsEnabled: $any($event.target).checked })" />
+                  <span class="slider-round"></span>
+                </label>
+              </div>
+            </div>
+
+            <div class="master-volume-row" [class.audio-disabled]="!audioSettings.soundsEnabled">
+              <i class="fas fa-volume-down"></i>
+              <span>Volumen Maestro de Notificaciones</span>
+              <input type="range" min="0.05" max="1.0" step="0.05"
+                [ngModel]="audioSettings.masterVolume"
+                (ngModelChange)="updateAudioField({ masterVolume: +$event })" />
+              <strong>{{ (audioSettings.masterVolume * 100) | number:'1.0-0' }}%</strong>
+            </div>
+
+            <div class="sound-events-list" [class.audio-disabled]="!audioSettings.soundsEnabled">
+              <div class="sound-event-row" *ngFor="let meta of soundEventMetas">
+                <div class="sound-event-info">
+                  <div class="sound-event-icon" [ngClass]="'ev-' + meta.id">
+                    <i class="fas" [ngClass]="meta.icon"></i>
+                  </div>
+                  <div class="sound-event-text">
+                    <div class="sound-event-title-row">
+                      <strong>{{ meta.label }}</strong>
+                      <span class="custom-audio-badge" *ngIf="audioSettings.events[meta.id].customFileName">
+                        <i class="fas fa-file-audio"></i> {{ audioSettings.events[meta.id].customFileName }}
+                      </span>
+                    </div>
+                    <small>{{ meta.description }}</small>
+                  </div>
+                </div>
+
+                <div class="sound-event-controls">
+                  <select class="audio-select-mini"
+                    *ngIf="!audioSettings.events[meta.id].customAudioDataUrl"
+                    [ngModel]="audioSettings.events[meta.id].preset"
+                    (ngModelChange)="changeSoundPreset(meta.id, $event)">
+                    <option *ngFor="let p of soundPresetOptions" [value]="p.id">{{ p.label }}</option>
+                  </select>
+
+                  <button type="button" class="btn-audio-icon" title="Escuchar sonido" (click)="previewSound(meta.id)">
+                    <i class="fas fa-play"></i>
+                  </button>
+
+                  <button type="button" class="btn-audio-icon" title="Descargar en .WAV" (click)="downloadSound(meta.id)">
+                    <i class="fas fa-download"></i>
+                  </button>
+
+                  <label class="btn-audio-icon" title="Subir archivo de audio propio (.wav, .mp3, .ogg)">
+                    <i class="fas fa-upload"></i>
+                    <input type="file" accept="audio/*" class="hidden-file-input"
+                      (change)="onCustomSoundFileSelected(meta.id, $event)" />
+                  </label>
+
+                  <button type="button" class="btn-audio-icon btn-audio-clear"
+                    *ngIf="audioSettings.events[meta.id].customAudioDataUrl"
+                    title="Quitar audio personalizado"
+                    (click)="clearCustomSound(meta.id)">
+                    <i class="fas fa-times"></i>
+                  </button>
+
+                  <label class="switch-toggle switch-sm">
+                    <input type="checkbox"
+                      [checked]="audioSettings.events[meta.id].enabled"
+                      (change)="toggleSoundEvent(meta.id, $any($event.target).checked)" />
+                    <span class="slider-round"></span>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB: PERFIL Y PATRONES DE PROYECTOS -->
+        <div *ngIf="activeConfigTab === 'projects'" class="tab-pane fade-in audio-config-pane">
+          <div class="tab-header-flex">
+            <div>
+              <h3>Perfil y Patrones de Proyectos</h3>
+              <p class="tab-subtitle">Configura los códigos de entorno en el JWT y asócialos a Sistema y Aplicación ID.</p>
+            </div>
+            <button type="button" class="btn-audio-secondary" (click)="resetProjectProfileDefaults()" title="Restaurar patrones predeterminados">
+              <i class="fas fa-undo"></i> Restaurar
+            </button>
+          </div>
+
+          <!-- Modo de Operación de la Plataforma -->
+          <div class="audio-section-card">
+            <div class="audio-card-header">
+              <div class="audio-card-title">
+                <i class="fas fa-sliders-h"></i>
+                <div>
+                  <h4>Modo de Operación del Sistema</h4>
+                  <span>El login JWT define el modo inicial; aquí puedes adaptar toda la plataforma (en Producción no se ve Proyectos).</span>
+                </div>
+              </div>
+              <span class="jwt-eval-badge" [class.eval-active]="currentJwtProjectEval.effectiveMode !== 'pro'" [class.eval-blocked]="currentJwtProjectEval.effectiveMode === 'pro'">
+                {{ currentJwtProjectEval.effectiveMode === 'dev' ? 'MODO: DEVELOPER' : (currentJwtProjectEval.effectiveMode === 'qa' ? 'MODO: CALIDAD (QA)' : 'MODO: PRODUCCIÓN') }}
+              </span>
+            </div>
+
+            <div class="voice-tone-grid">
+              <button type="button" class="voice-tone-card"
+                [class.selected]="projectProfileConfig.activeMode === 'auto'"
+                (click)="selectProjectMode('auto')">
+                <div class="tone-card-top">
+                  <span class="tone-label">Automático (Login JWT)</span>
+                  <i class="fas fa-check-circle tone-check" *ngIf="projectProfileConfig.activeMode === 'auto'"></i>
+                </div>
+                <p class="tone-desc">Usa el patrón del usuario en el JWT (.dev., .qa., .pro.).</p>
+              </button>
+              <button type="button" class="voice-tone-card"
+                [class.selected]="projectProfileConfig.activeMode === 'dev'"
+                (click)="selectProjectMode('dev')">
+                <div class="tone-card-top">
+                  <span class="tone-label">Developer (Desarrollo)</span>
+                  <i class="fas fa-check-circle tone-check" *ngIf="projectProfileConfig.activeMode === 'dev'"></i>
+                </div>
+                <p class="tone-desc">Activa la plataforma en desarrollo y habilita Proyectos.</p>
+              </button>
+              <button type="button" class="voice-tone-card"
+                [class.selected]="projectProfileConfig.activeMode === 'qa'"
+                (click)="selectProjectMode('qa')">
+                <div class="tone-card-top">
+                  <span class="tone-label">Calidad (QA)</span>
+                  <i class="fas fa-check-circle tone-check" *ngIf="projectProfileConfig.activeMode === 'qa'"></i>
+                </div>
+                <p class="tone-desc">Activa la plataforma en calidad y habilita Proyectos.</p>
+              </button>
+              <button type="button" class="voice-tone-card"
+                [class.selected]="projectProfileConfig.activeMode === 'pro'"
+                (click)="selectProjectMode('pro')">
+                <div class="tone-card-top">
+                  <span class="tone-label">Producción</span>
+                  <i class="fas fa-check-circle tone-check" *ngIf="projectProfileConfig.activeMode === 'pro'"></i>
+                </div>
+                <p class="tone-desc">Modo productivo estándar; oculta el módulo de Proyectos.</p>
+              </button>
+            </div>
+          </div>
+
+          <!-- Estado actual del JWT -->
+          <div class="audio-section-card">
+            <div class="audio-card-header">
+              <div class="audio-card-title">
+                <i class="fas fa-id-card-alt"></i>
+                <div>
+                  <h4>Evaluación del JWT Actual</h4>
+                  <span>Verifica si tu sesión activa habilita el módulo de Proyectos.</span>
+                </div>
+              </div>
+              <span class="jwt-eval-badge" [class.eval-active]="currentJwtProjectEval.allowed" [class.eval-blocked]="!currentJwtProjectEval.allowed">
+                <i class="fas" [class.fa-check-circle]="currentJwtProjectEval.allowed" [class.fa-lock]="!currentJwtProjectEval.allowed"></i>
+                {{ currentJwtProjectEval.allowed ? 'Proyectos Activo' : 'Proyectos Bloqueado' }}
+              </span>
+            </div>
+
+            <div class="jwt-eval-grid">
+              <div class="jwt-eval-item">
+                <span class="eval-label">Usuario JWT</span>
+                <code>{{ currentJwtProjectEval.login || 'Sin sesión' }}</code>
+              </div>
+              <div class="jwt-eval-item">
+                <span class="eval-label">Sistema</span>
+                <code>{{ currentJwtProjectEval.sistema || '*' }}</code>
+              </div>
+              <div class="jwt-eval-item">
+                <span class="eval-label">Entorno Detectado</span>
+                <strong class="eval-env-tag" *ngIf="currentJwtProjectEval.matchedEnv">
+                  {{ currentJwtProjectEval.matchedEnv === 'dev' ? 'Developer (.dev.)' : (currentJwtProjectEval.matchedEnv === 'qa' ? 'Calidad (.qa.)' : 'Producción (.pro.)') }}
+                </strong>
+                <span class="eval-none" *ngIf="!currentJwtProjectEval.matchedEnv">Sin coincidencia</span>
+              </div>
+              <div class="jwt-eval-item jwt-eval-apps">
+                <span class="eval-label">Aplicaciones ID (Array JWT)</span>
+                <div class="app-chips-row">
+                  <code class="app-id-chip" *ngFor="let aid of currentJwtProjectEval.userAppIds">{{ aid }}</code>
+                  <span class="eval-none" *ngIf="currentJwtProjectEval.userAppIds.length === 0">Ninguna en JWT</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Códigos de Entorno -->
+          <div class="audio-section-card">
+            <div class="audio-card-header">
+              <div class="audio-card-title">
+                <i class="fas fa-code-branch"></i>
+                <div>
+                  <h4>Códigos / Patrones por Entorno</h4>
+                  <span>Patrones buscados en el login del JWT (separados por coma si hay varios).</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="env-patterns-grid">
+              <div class="env-pattern-field">
+                <label>Developer (Desarrollo)</label>
+                <input type="text" class="audio-select"
+                  [ngModel]="projectProfileConfig.patterns.dev"
+                  (ngModelChange)="updateProjectPattern('dev', $event)"
+                  placeholder=".dev." />
+              </div>
+              <div class="env-pattern-field">
+                <label>Calidad (QA)</label>
+                <input type="text" class="audio-select"
+                  [ngModel]="projectProfileConfig.patterns.qa"
+                  (ngModelChange)="updateProjectPattern('qa', $event)"
+                  placeholder=".qa." />
+              </div>
+              <div class="env-pattern-field">
+                <label>Producción</label>
+                <input type="text" class="audio-select"
+                  [ngModel]="projectProfileConfig.patterns.pro"
+                  (ngModelChange)="updateProjectPattern('pro', $event)"
+                  placeholder=".pro." />
+              </div>
+            </div>
+          </div>
+
+          <!-- Reglas Sistema + Aplicacion ID Array -->
+          <div class="audio-section-card">
+            <div class="audio-card-header">
+              <div class="audio-card-title">
+                <i class="fas fa-layer-group"></i>
+                <div>
+                  <h4>Reglas por Sistema y Aplicación ID</h4>
+                  <span>Asocia cada patrón a un sistema y un array de IDs de aplicación (usa * para cualquiera).</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="rule-builder-row">
+              <div class="rule-field">
+                <label>Sistema</label>
+                <input type="text" class="audio-select" [(ngModel)]="newRuleSistema" placeholder="consola o *" />
+              </div>
+              <div class="rule-field rule-field-wide">
+                <label>Aplicaciones ID (separadas por coma)</label>
+                <input type="text" class="audio-select" [(ngModel)]="newRuleAppIds" placeholder="sandra.app.consola, sandra.app.gdoc o *" />
+              </div>
+              <div class="rule-envs-checks">
+                <label><input type="checkbox" [(ngModel)]="newRuleEnvs.dev" /> Dev</label>
+                <label><input type="checkbox" [(ngModel)]="newRuleEnvs.qa" /> QA</label>
+                <label><input type="checkbox" [(ngModel)]="newRuleEnvs.pro" /> Pro</label>
+              </div>
+              <button type="button" class="btn-voice-test" (click)="addProjectRule()">
+                <i class="fas fa-plus"></i> Agregar
+              </button>
+            </div>
+
+            <div class="sound-events-list">
+              <div class="sound-event-row" *ngFor="let rule of projectProfileConfig.rules">
+                <div class="sound-event-info">
+                  <div class="sound-event-icon ev-alert">
+                    <i class="fas fa-sitemap"></i>
+                  </div>
+                  <div class="sound-event-text">
+                    <div class="sound-event-title-row">
+                      <strong>Sistema: {{ rule.sistema }}</strong>
+                      <span class="env-mini-chip" *ngFor="let env of rule.environments">{{ env | uppercase }}</span>
+                    </div>
+                    <div class="app-chips-row">
+                      <code class="app-id-chip" *ngFor="let aid of rule.appIds">{{ aid }}</code>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="sound-event-controls">
+                  <label class="switch-toggle switch-sm">
+                    <input type="checkbox" [checked]="rule.enabled"
+                      (change)="toggleProjectRule(rule.id, $any($event.target).checked)" />
+                    <span class="slider-round"></span>
+                  </label>
+                  <button type="button" class="btn-audio-icon btn-audio-clear" title="Eliminar regla"
+                    (click)="removeProjectRule(rule.id)">
+                    <i class="fas fa-trash"></i>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
       </div>
     </div>
     <div class="modal-footer">
@@ -611,10 +1019,10 @@
 <!-- MODAL DE ENROLAMIENTO FACIAL -->
 <app-face-enroll-modal *ngIf="showFaceEnrollModal"
   [initialUsername]="getCurrentUserLogin()"
-  [connectionId]="activeConnection?.id"
-  [connectionHash]="activeConnection?.hash"
-  [ipAddress]="activeConnection?.ip_address"
-  [port]="activeConnection?.port"
+  [connectionId]="getEffectiveConnection()?.id"
+  [connectionHash]="getEffectiveConnection()?.hash"
+  [ipAddress]="getEffectiveConnection()?.ip_address"
+  [port]="getEffectiveConnection()?.port"
   (onSaved)="onFaceEnrollSaved($event)"
   (onClose)="closeFaceEnrollModal()">
 </app-face-enroll-modal>

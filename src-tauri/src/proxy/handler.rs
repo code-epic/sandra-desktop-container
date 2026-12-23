@@ -5,10 +5,64 @@ use url::Url;
 use super::external::proxy_arbitrary_url;
 use super::local::serve_local_file;
 use super::remote::{
-    get_active_connection, is_app_proxy_required, proxy_to_remote,
+    get_active_connection, is_app_bypass, is_app_proxy_required, proxy_to_remote,
 };
 use super::state::{ExternalProxyState, PROXY_STATE};
 use super::utils::create_error_response;
+
+fn build_bypass_remote_url(target_url: &str, req_path: &str, req_query: Option<&str>) -> Option<String> {
+    let base = Url::parse(target_url).ok()?;
+    let origin = format!(
+        "{}://{}{}",
+        base.scheme(),
+        base.host_str()?,
+        if let Some(port) = base.port() {
+            format!(":{}", port)
+        } else {
+            String::new()
+        }
+    );
+
+    let normalized_path = if req_path.starts_with('/') {
+        req_path.to_string()
+    } else {
+        format!("/{}", req_path)
+    };
+
+    // Las rutas API relativas (/v1/...) siempre van contra el origen raíz del servidor
+    let mut remote_url = if normalized_path.starts_with("/v1/") || normalized_path == "/v1" {
+        format!("{}{}", origin, normalized_path)
+    } else {
+        let base_path = base.path();
+        let final_path = if normalized_path.is_empty() || normalized_path == "/" {
+            String::new()
+        } else if normalized_path.starts_with(base_path) {
+            normalized_path[base_path.len()..].to_string()
+        } else {
+            normalized_path
+        };
+
+        let target_base = target_url.trim_end_matches('/');
+        let final_path_with_slash = if final_path.is_empty() {
+            String::new()
+        } else if final_path.starts_with('/') {
+            final_path
+        } else {
+            format!("/{}", final_path)
+        };
+        format!("{}{}", target_base, final_path_with_slash)
+    };
+
+    if let Some(q) = req_query {
+        if !q.is_empty() && !q.starts_with("target=") {
+            let sep = if remote_url.contains('?') { '&' } else { '?' };
+            remote_url.push(sep);
+            remote_url.push_str(q);
+        }
+    }
+
+    Some(remote_url)
+}
 
 pub fn handle_request(app_handle: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let uri = request.uri();
@@ -50,36 +104,10 @@ pub fn handle_request(app_handle: &AppHandle, request: &Request<Vec<u8>>) -> Res
             }
 
             let sub_path = if parts.len() > 1 { parts[1] } else { "" };
-            let normalized_sub_path = if sub_path.starts_with('/') {
-                sub_path.to_string()
-            } else {
-                format!("/{}", sub_path)
-            };
-
-            if let Ok(base) = Url::parse(&target_url) {
-                let base_path = base.path();
-
-                // Fix: evitar duplicación de path
-                let final_path = if normalized_sub_path.is_empty() || normalized_sub_path == "/" {
-                    String::new()
-                } else if normalized_sub_path.starts_with(base_path) {
-                    normalized_sub_path[base_path.len()..].to_string()
-                } else {
-                    normalized_sub_path
-                };
-
-                let target_base = target_url.trim_end_matches('/');
-                let final_path_with_slash = if final_path.starts_with('/') { 
-                    final_path.clone() 
-                } else { 
-                    format!("/{}", final_path) 
-                };
-                let remote_url = format!("{}{}", target_base, final_path_with_slash);
-
+            if let Some(remote_url) = build_bypass_remote_url(&target_url, sub_path, uri.query()) {
                 println!(
-                    "🚧 [Bypass] Base: {} + sub_path: {} = {}",
-                    base.path(),
-                    final_path,
+                    "🚧 [Bypass] {} -> {}",
+                    path,
                     remote_url
                 );
 
@@ -121,43 +149,19 @@ pub fn handle_request(app_handle: &AppHandle, request: &Request<Vec<u8>>) -> Res
                     };
 
                     if let Some(target) = target_url {
-                        // Construir URL remota (con normalización para evitar duplicación)
-                        let normalized_path = if path.starts_with('/') {
-                            path.to_string()
-                        } else {
-                            format!("/{}", path)
-                        };
+                        if let Some(remote_url) = build_bypass_remote_url(&target, path, uri.query()) {
+                            println!("🚧 [Bypass-Referer] {} -> {}", path, remote_url);
 
-                        let target_url_parsed = Url::parse(&target).unwrap();
-                        let base_path = target_url_parsed.path();
-
-                        let final_path = if normalized_path == "/" {
-                            String::new()
-                        } else if normalized_path.starts_with(base_path) {
-                            normalized_path[base_path.len()..].to_string()
-                        } else {
-                            normalized_path
-                        };
-
-                        let target_base = target.trim_end_matches('/');
-                        let final_path_with_slash = if final_path.starts_with('/') { 
-                            final_path.clone() 
-                        } else { 
-                            format!("/{}", final_path) 
-                        };
-                        let remote_url = format!("{}{}", target_base, final_path_with_slash);
-
-                        println!("🚧 [Bypass-Referer] {} -> {}", path, remote_url);
-
-                        match super::bypass::proxy_bypass_url(
-                            app_handle,
-                            app_id,
-                            &remote_url,
-                            request,
-                        ) {
-                            Ok(resp) => return resp,
-                            Err(e) => {
-                                return create_error_response(502, &format!("Bypass Error: {}", e))
+                            match super::bypass::proxy_bypass_url(
+                                app_handle,
+                                app_id,
+                                &remote_url,
+                                request,
+                            ) {
+                                Ok(resp) => return resp,
+                                Err(e) => {
+                                    return create_error_response(502, &format!("Bypass Error: {}", e))
+                                }
                             }
                         }
                     }
@@ -247,8 +251,8 @@ pub fn handle_request(app_handle: &AppHandle, request: &Request<Vec<u8>>) -> Res
         }
     }
 
-    // 2. API PROXY (Contains "v1")
-    if path.contains("v1") {
+    // 2. API PROXY (/v1/api/... o cualquier ruta /v1/ relativa hacia Sandra Server)
+    if path.starts_with("/v1/") || path.contains("/v1/") {
         if request.method().as_str() == "OPTIONS" {
             return Response::builder()
                 .status(200)
@@ -267,7 +271,7 @@ pub fn handle_request(app_handle: &AppHandle, request: &Request<Vec<u8>>) -> Res
             .headers()
             .get("referer")
             .and_then(|v| v.to_str().ok());
-        let mut should_proxy = false;
+        let mut should_proxy = path.starts_with("/v1/");
         let mut app_id_context = String::new();
 
         if let Some(referer) = referer_opt {
@@ -289,7 +293,7 @@ pub fn handle_request(app_handle: &AppHandle, request: &Request<Vec<u8>>) -> Res
                 let app_id = app_id_candidates.trim_end_matches('/');
                 app_id_context = app_id.to_string();
 
-                if is_app_proxy_required(app_handle, app_id) {
+                if is_app_proxy_required(app_handle, app_id) || is_app_bypass(app_handle, app_id) {
                     should_proxy = true;
                 }
             }
@@ -298,9 +302,27 @@ pub fn handle_request(app_handle: &AppHandle, request: &Request<Vec<u8>>) -> Res
                 if let Some(state) = &*guard {
                     if let Some(last_id) = &state.last_app_id {
                         app_id_context = last_id.to_string();
-                        if is_app_proxy_required(app_handle, last_id) {
+                        if is_app_proxy_required(app_handle, last_id) || is_app_bypass(app_handle, last_id) {
                             should_proxy = true;
                         }
+                    }
+                }
+            }
+        }
+
+        // Si el contexto pertenece a una app en Bypass con target registrado, reenviar vía Bypass al origen raíz
+        if !app_id_context.is_empty() && is_app_bypass(app_handle, &app_id_context) {
+            let bypass_target = if let Ok(guard) = PROXY_STATE.lock() {
+                guard.as_ref().and_then(|s| s.targets.get(&app_id_context).cloned())
+            } else {
+                None
+            };
+            if let Some(target) = bypass_target {
+                if let Some(remote_url) = build_bypass_remote_url(&target, path, uri.query()) {
+                    println!("🚧 [Bypass-API] {} -> {}", path, remote_url);
+                    match super::bypass::proxy_bypass_url(app_handle, &app_id_context, &remote_url, request) {
+                        Ok(resp) => return resp,
+                        Err(e) => return create_error_response(502, &format!("Bypass Error: {}", e)),
                     }
                 }
             }
@@ -317,6 +339,11 @@ pub fn handle_request(app_handle: &AppHandle, request: &Request<Vec<u8>>) -> Res
                         );
                     }
                 }
+            } else if path.starts_with("/v1/") {
+                return create_error_response(
+                    503,
+                    r#"{"error":"No hay conexión activa con Sandra Server para /v1/api"}"#,
+                );
             }
         }
     }

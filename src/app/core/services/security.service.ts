@@ -4,6 +4,7 @@ import { BehaviorSubject, Observable, Subject } from 'rxjs';
 import { listen } from '@tauri-apps/api/event';
 import { DataStreamService } from './data-stream.service';
 import { UtilsService } from './utils.service';
+import { AudioService } from './audio.service';
 
 export interface MailboxMessage {
     id: number;
@@ -106,7 +107,11 @@ export class SecurityService {
     public activeSyncAuthor: any = null;
     private existingGuids = new Set<string>();
 
-    constructor(private dataStreamService: DataStreamService, private utils: UtilsService) {
+    constructor(
+        private dataStreamService: DataStreamService,
+        private utils: UtilsService,
+        private audioService: AudioService
+    ) {
         // Recuperar sesión persistida si existe (survive refresh)
         try {
             const storedConn = localStorage.getItem('active_connection');
@@ -144,105 +149,11 @@ export class SecurityService {
     }
 
     playDeleteSound() {
-        const ctx = this.getAudioContext();
-        if (!ctx) return;
-
-        // Ensure context is running (synchronous resume during user gesture)
-        if (ctx.state === 'suspended') {
-            ctx.resume().catch(() => { });
-        }
-
-        const now = ctx.currentTime;
-
-        // Tono principal descendente suave (swoosh elegante)
-        const osc = ctx.createOscillator();
-        const oscGain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(800, now);
-        osc.frequency.exponentialRampToValueAtTime(300, now + 0.18);
-        osc.connect(oscGain);
-        oscGain.connect(ctx.destination);
-        oscGain.gain.setValueAtTime(0, now);
-        oscGain.gain.linearRampToValueAtTime(0.08, now + 0.02);
-        oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
-        osc.start(now);
-        osc.stop(now + 0.2);
-
-        // Armónico superior para brillo sutil
-        const osc2 = ctx.createOscillator();
-        const osc2Gain = ctx.createGain();
-        osc2.type = 'sine';
-        osc2.frequency.setValueAtTime(1200, now);
-        osc2.frequency.exponentialRampToValueAtTime(400, now + 0.15);
-        osc2.connect(osc2Gain);
-        osc2Gain.connect(ctx.destination);
-        osc2Gain.gain.setValueAtTime(0, now);
-        osc2Gain.gain.linearRampToValueAtTime(0.03, now + 0.015);
-        osc2Gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
-        osc2.start(now);
-        osc2.stop(now + 0.15);
-
-        // Ruido suave filtrado para textura de aire
-        const bufferSize = ctx.sampleRate * 0.15;
-        const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-        const data = buffer.getChannelData(0);
-        for (let i = 0; i < bufferSize; i++) {
-            data[i] = Math.random() * 2 - 1;
-        }
-        const noise = ctx.createBufferSource();
-        noise.buffer = buffer;
-        const noiseFilter = ctx.createBiquadFilter();
-        noiseFilter.type = 'bandpass';
-        noiseFilter.frequency.setValueAtTime(2000, now);
-        noiseFilter.Q.value = 0.7;
-        const noiseGain = ctx.createGain();
-        noise.connect(noiseFilter);
-        noiseFilter.connect(noiseGain);
-        noiseGain.connect(ctx.destination);
-        noiseGain.gain.setValueAtTime(0, now);
-        noiseGain.gain.linearRampToValueAtTime(0.02, now + 0.01);
-        noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
-        noise.start(now);
-        noise.stop(now + 0.15);
-
-        // Click final sutil de confirmación
-        const click = ctx.createOscillator();
-        const clickGain = ctx.createGain();
-        click.type = 'sine';
-        click.frequency.setValueAtTime(600, now + 0.12);
-        click.connect(clickGain);
-        clickGain.connect(ctx.destination);
-        clickGain.gain.setValueAtTime(0, now + 0.12);
-        clickGain.gain.linearRampToValueAtTime(0.04, now + 0.125);
-        clickGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-        click.start(now + 0.12);
-        click.stop(now + 0.18);
+        this.audioService.playSound('delete');
     }
 
     private playDoubleNotificationSound() {
-        const ctx = this.getAudioContext();
-        if (!ctx) return;
-        if (ctx.state === 'suspended') {
-            ctx.resume().catch(() => { });
-        }
-
-        const playTone = (freq: number, startTime: number, vol: number, dur: number) => {
-            const osc = ctx.createOscillator();
-            const gain = ctx.createGain();
-            osc.type = 'sine';
-            osc.connect(gain);
-            gain.connect(ctx.destination);
-            osc.frequency.setValueAtTime(freq, startTime);
-            gain.gain.setValueAtTime(0, startTime);
-            gain.gain.linearRampToValueAtTime(vol, startTime + 0.02);
-            gain.gain.exponentialRampToValueAtTime(0.001, startTime + dur);
-            osc.start(startTime);
-            osc.stop(startTime + dur);
-        };
-
-        const now = ctx.currentTime;
-        playTone(880, now, 0.1, 0.3);
-        playTone(1046.5, now + 0.15, 0.12, 0.4);
+        this.audioService.playSound('email');
     }
 
     setSyncState(syncing: boolean, message: string = '', progress: number = 0, count: number = 0) {
@@ -578,33 +489,7 @@ export class SecurityService {
     }
 
     private playSyncCompleteSound() {
-        try {
-            const ctx = this.getAudioContext();
-            if (!ctx) return;
-            if (ctx.state === 'suspended') {
-                ctx.resume().catch(() => { });
-            }
-            if (!ctx) return;
-            const playTone = (freq: number, startTime: number, vol: number) => {
-                const osc = ctx.createOscillator();
-                const gain = ctx.createGain();
-                osc.type = 'sine';
-                osc.connect(gain);
-                gain.connect(ctx.destination);
-                osc.frequency.setValueAtTime(freq, startTime);
-                gain.gain.setValueAtTime(0, startTime);
-                gain.gain.linearRampToValueAtTime(vol, startTime + 0.05);
-                gain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.8);
-                osc.start(startTime);
-                osc.stop(startTime + 0.8);
-            };
-            const now = ctx.currentTime;
-            // Arpegio cuásar ascendente de cristal (muy corporativo)
-            playTone(523.25, now, 0.04);        // C5
-            playTone(659.25, now + 0.1, 0.03);  // E5
-            playTone(783.99, now + 0.2, 0.04);  // G5
-            playTone(1046.50, now + 0.35, 0.06);// C6 (resonante final)
-        } catch { }
+        this.audioService.playSound('success');
     }
 
     private getMessageGuid(content: string): string | null {

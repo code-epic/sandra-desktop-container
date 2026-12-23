@@ -33,6 +33,7 @@ import { debounceTime } from "rxjs/operators";
 import { SnapService, SnapData } from "./core/services/snap.service";
 import { ISandraJwtPayload } from "./core/models/security.model";
 import { UtilsService } from "./core/services/utils.service";
+import { AudioService } from "./core/services/audio.service";
 // import { PDFDocument, rgb, degrees } from 'pdf-lib'; // REMOVED: Now handled in DownloadService/ChildApp
 
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
@@ -172,6 +173,15 @@ export class AppComponent implements OnInit, DoCheck {
     appToDelete: null as any,
   };
 
+  inactiveRouteModal = {
+    show: false,
+    name: "",
+    appId: "",
+    description: "",
+    route: "",
+    appRef: null as any,
+  };
+
   showDbModal = false;
   config = {
     logs: {
@@ -266,6 +276,7 @@ export class AppComponent implements OnInit, DoCheck {
     private performance: PerformanceService,
     private updateService: UpdateService,
     public modalService: ModalService,
+    private audioService: AudioService,
   ) {
     // ... existing constructor logic ...
     this.performance.initialize();
@@ -411,18 +422,19 @@ export class AppComponent implements OnInit, DoCheck {
           this.wsStatus = "Conectado";
           this.showControlPanel = false; // Ocultar configuración tras conectar con éxito
           this.checkAndPromptJwt();
-        } else if (s === "disconnected") {
-          this.wsStatus = "Desconectado";
-          if (!this.isChangingConnection) {
-            await this.performLocalLogout();
-          }
         } else if (s === "connecting") {
           this.wsStatus = "Reintentando";
-        } else if (s === "error") {
+        } else if (s === "awaiting_auth") {
+          // El servidor WS requiere ticket emitido con JWT; esperamos login sin cerrar sesión ni desconectar perfil
+          this.wsStatus = "Desconectado";
+        } else if (s === "auth_expired") {
+          // El servidor rechazó explícitamente el JWT (401/403) al solicitar ticket WS
           this.wsStatus = "Desconectado";
           if (!this.isChangingConnection) {
             await this.performLocalLogout();
           }
+        } else if (s === "disconnected" || s === "error") {
+          this.wsStatus = "Desconectado";
         }
       });
     });
@@ -664,29 +676,33 @@ export class AppComponent implements OnInit, DoCheck {
     this.snapService.show("Seguridad JWT Configurada", safeEvent as any);
   }
 
-  handleLoginSuccess(token: string) {
-    // console.log(
-    //   "JWT Login completado. Token almacenado:",
-    //   token.substring(0, 10) + "...",
-    // );
+  async handleLoginSuccess(token: string) {
     this.showLoginModal = false;
 
     // 1. Sincronizar Preferencias y Estado Global
     this.config.access.enableJwtSession = true;
     this.saveConfig(true);
 
-    // 2. Sincronizar Identidad en la Conexión Activa
+    // Asegurar referencia a la conexión activa si aún no estaba asignada
+    if (!this.activeConnection && this.availableConnections.length > 0) {
+      this.activeConnection =
+        this.availableConnections.find(
+          (c) =>
+            c.ip_address === this.loginIpAddress &&
+            Number(c.port) === Number(this.loginPort),
+        ) ||
+        this.availableConnections.find((c) => c.is_connected) ||
+        this.availableConnections[0];
+    }
+
+    // 2. Sincronizar Identidad en la Conexión Activa y enlazar WebSocket con ticket efímero
     if (this.activeConnection) {
-      this.activeConnection.jwt = token; // Sincronizar token en objeto para servicios backend
+      this.activeConnection.jwt = token;
       try {
         const payload: ISandraJwtPayload = this.utils.decodeJwt(token);
         if (payload?.Usuario) {
           this.activeConnection.username = payload.Usuario.usuario;
           this.activeConnection.profile = payload.Usuario.Perfil;
-          // console.log(
-          //   "✅ [App] Sesión sincronizada para:",
-          //   this.activeConnection.username,
-          // );
         }
       } catch (e) {
         console.warn(
@@ -701,6 +717,19 @@ export class AppComponent implements OnInit, DoCheck {
         JSON.stringify(this.activeConnection),
       );
 
+      // Enlazar/reconectar WebSocket solicitando el ticket efímero protegido con el nuevo JWT
+      try {
+        if (!this.clientId) {
+          this.clientId = await this.sdcService.getClientId();
+        }
+        await this.sdcService.connectToServer(
+          this.activeConnection,
+          this.clientId,
+        );
+      } catch (wsErr) {
+        console.error("[App] Error iniciando WebSocket con ticket tras login:", wsErr);
+      }
+
       // 3. Iniciar servicios dependientes de identidad
       this.securityService.startMailboxSync(
         this.activeConnection,
@@ -708,19 +737,13 @@ export class AppComponent implements OnInit, DoCheck {
       );
     }
 
-    // 4. Forzar refresco de UI (Candados en Sidebar)
-    setTimeout(() => {
-      // Esto asegura que getJwtToken() sea re-evaluado en el siguiente ciclo
-      console.log("🔄 [App] Forzando refresco de UI post-login...");
-    }, 100);
-
-    // 5. Si había una redirección pendiente
+    // 4. Si había una redirección pendiente
     if (this.pendingNavTab) {
       this.appState.setActiveTab(this.pendingNavTab);
       this.pendingNavTab = null;
     }
 
-    // 6. Si había una aplicación pendiente de abrir
+    // 5. Si había una aplicación pendiente de abrir
     if (this.pendingAppToOpen) {
       this.openApp(this.pendingAppToOpen);
       this.pendingAppToOpen = null;
@@ -734,50 +757,43 @@ export class AppComponent implements OnInit, DoCheck {
     const protectedTabs = ["security", "monitor", "proyectos", "secure-viewer"];
 
     if (protectedTabs.includes(tabId)) {
-      // 1. Verificar Conexión Real (WSS)
-      if (!this.activeConnection || this.wsStatus !== "Conectado") {
-        this.showModal(
-          "Sin Conexión Activa",
-          "El acceso a " +
-            tabId.toUpperCase() +
-            " requiere una conexión WebSocket establecida y estable con Sandra Server.",
-        );
-        return;
-      }
+      const token = this.getJwtToken();
+      const isRealJwt = (t: any) => typeof t === "string" && t.length > 20 && t.includes(".");
 
-      // 2. Verificar si la Sesión JWT está habilitada o forzar login si intentan entrar
-      if (!this.config.access.enableJwtSession) {
-        console.log(
-          "🔒 [System] Sesión JWT deshabilitada, forzando login para acceso a zona protegida.",
-        );
+      // 1. Verificar sesión JWT válida primero
+      if (!this.config.access.enableJwtSession || !isRealJwt(token)) {
         this.pendingNavTab = tabId;
-        this.checkAndPromptJwt(true);
-        return;
-      }
-
-      // 3. Validación Robusta de JWT (Token real vs placeholder)
-      const storage =
-        this.config.access.jwtStorage === "sessionStorage"
-          ? sessionStorage
-          : localStorage;
-      const token = storage.getItem(this.config.access.jwtVariableName);
-
-      const isRealJwt = (t: any) => t && t.length > 20 && t.includes(".");
-      const connectionHasJwt = isRealJwt(this.activeConnection.jwt);
-      const storageHasJwt = isRealJwt(token);
-
-      if (!storageHasJwt || !connectionHasJwt) {
-        // Si no hay token válido, forzar login
-        this.pendingNavTab = tabId;
-        this.checkAndPromptJwt(true, false);
-
+        this.checkAndPromptJwt(true, !!this.activeConnection);
         const safeEvent = { clientX: window.innerWidth / 2, clientY: 50 };
         this.snapService.show("Autenticación Requerida", safeEvent as any);
         return;
       }
+
+      // Sincronizar token en memoria con la conexión activa si faltaba
+      if (this.activeConnection && this.activeConnection.jwt !== token) {
+        this.activeConnection.jwt = token;
+      }
+
+      // 2. Verificar perfil de conexión activo
+      if (!this.activeConnection) {
+        this.showModal(
+          "Sin Conexión Activa",
+          "El acceso a " +
+            tabId.toUpperCase() +
+            " requiere una conexión configurada con Sandra Server.",
+        );
+        return;
+      }
+
+      // Si tenemos JWT válido pero el WebSocket aún no enlazó, disparar reconexión con ticket en segundo plano
+      if (this.wsStatus !== "Conectado" && this.wsStatus !== "Reintentando") {
+        this.sdcService
+          .connectToServer(this.activeConnection, this.clientId)
+          .catch((e) => console.warn("[Nav] Reconexión WS en segundo plano falló:", e));
+      }
     }
 
-    // Si todo es correcto o no es zona protegida
+    // Si todo es correcto o es zona local/pública (ej. dashboard, connections, apps, keys)
     this.appState.setActiveTab(tabId);
   }
 
@@ -822,7 +838,7 @@ export class AppComponent implements OnInit, DoCheck {
     }
   }
 
-  // Verificar estado del host (Ping/TCP Check) tal como en Configurar Conexión
+  // Verificar estado del host (Ping/TCP Check) sin destruir la sesión JWT activa
   async verifyActiveConnection() {
     if (!this.activeConnection) return;
 
@@ -833,7 +849,6 @@ export class AppComponent implements OnInit, DoCheck {
       });
 
       if (isUp) {
-        // El Host responde (TCP), ahora verificar si el WebSocket está REALMENTE enlazado
         const realWsStatus = await invoke<string>("get_ws_status");
 
         if (realWsStatus === "connected") {
@@ -842,17 +857,20 @@ export class AppComponent implements OnInit, DoCheck {
           this.wsStatus = "Reintentando";
         } else {
           this.wsStatus = "Desconectado";
-          await this.performLocalLogout();
+          const token = this.getJwtToken();
+          if (token && this.clientId) {
+            this.activeConnection.jwt = token;
+            this.sdcService
+              .connectToServer(this.activeConnection, this.clientId)
+              .catch(() => {});
+          }
         }
       } else {
-        // Host no responde (Servidor apagado o inaccesible)
         this.wsStatus = "Desconectado";
-        await this.performLocalLogout();
       }
     } catch (e) {
       console.error("Error verifying connection status", e);
       this.wsStatus = "Desconectado";
-      await this.performLocalLogout();
     }
   }
 
@@ -1060,8 +1078,11 @@ export class AppComponent implements OnInit, DoCheck {
     // 5. Limpiar cualquier puerto de autorización pendiente
     this.authPorts.clear();
 
-    // 6. Redireccionar al Dashboard (Zona Pública)
-    this.appState.setActiveTab("dashboard");
+    // 6. Redireccionar al Dashboard únicamente si estábamos en una pestaña protegida o dinámica (nunca expulsar de Bóveda de Claves u otras vistas locales)
+    const localSafeTabs = ["dashboard", "connections", "apps", "keys"];
+    if (!localSafeTabs.includes(this.currentTabId)) {
+      this.appState.setActiveTab("dashboard");
+    }
   }
 
   /**
@@ -1135,18 +1156,15 @@ export class AppComponent implements OnInit, DoCheck {
   }
 
   /**
-   * Maneja el cierre del modal de login, forzando logout si era requerido para navegación.
+   * Maneja el cierre del modal de login sin desconectar el perfil activo ni cerrar sesiones válidas.
    */
   handleLoginModalClose() {
     this.showLoginModal = false;
 
-    // Si el modal se cerró y teníamos una navegación pendiente a área protegida,
-    // asumimos que el login falló o fue cancelado.
     if (this.pendingNavTab) {
       console.warn(
-        `⚠️ [System] Login cancelado para área protegida: ${this.pendingNavTab}. Forzando Logout.`,
+        `⚠️ [System] Login cancelado para área protegida: ${this.pendingNavTab}. Permaneciendo en vista actual.`,
       );
-      this.performFullLogout();
       this.pendingNavTab = null;
     }
 
@@ -1272,30 +1290,38 @@ export class AppComponent implements OnInit, DoCheck {
       }
 
       if (this.activeConnection) {
-        // console.log("🔌 [Init] Auto-conectando a:", this.activeConnection.name);
         await invoke("emit_splash_status", {
           message: `Enlazando con ${this.activeConnection.name}...`,
         });
 
-        // Refresco proactivo
-        try {
-          await this.sdcService.disconnectFromServer(
-            this.activeConnection,
-            this.clientId,
-          );
-        } catch (e) {}
+        const existingToken = this.getJwtToken();
+        if (existingToken) {
+          this.activeConnection.jwt = existingToken;
+          await invoke("update_connection_auth", {
+            ip: this.activeConnection.ip_address,
+            port: Number(this.activeConnection.port),
+            token: existingToken,
+          }).catch(() => {});
+        }
+
+        localStorage.setItem(
+          "active_connection",
+          JSON.stringify(this.activeConnection),
+        );
 
         await this.sdcService.connectToServer(
           this.activeConnection,
           this.clientId,
         );
-        await invoke("emit_splash_status", { message: "Enlace Establecido" });
+        await invoke("emit_splash_status", {
+          message: existingToken ? "Enlace Establecido" : "Esperando Autenticación",
+        });
 
-        // Validar si requiere JWT aunque sea conexión única autoseleccionada
-        if (this.config.access.enableJwtSession && !this.getJwtToken()) {
+        // Solicitar login JWT si aún no hay token válido (necesario para emitir ticket WS)
+        if (!existingToken) {
           setTimeout(() => {
-            this.checkAndPromptJwt(true, false);
-          }, 500);
+            this.checkAndPromptJwt(true, true);
+          }, 400);
         }
       }
 
@@ -1312,22 +1338,24 @@ export class AppComponent implements OnInit, DoCheck {
   logoutStep: string = "";
 
   async handleConnectionSelect(conn: any) {
-    // console.log("🔌 [Selector] Conexión seleccionada:", conn.name);
     this.isChangingConnection = true;
-    this.requireJwtLogin = true; // Forzar que la modal requiera credenciales
+    this.requireJwtLogin = true;
     try {
-      if (this.activeConnection) {
+      const prevConn = this.activeConnection;
+      if (prevConn && prevConn.id !== conn.id) {
+        await this.sdcService
+          .disconnectFromServer(prevConn, this.clientId)
+          .catch(() => {});
         await this.performLocalLogout();
       }
       this.activeConnection = conn;
       localStorage.setItem("active_connection", JSON.stringify(conn));
 
-      await this.sdcService
-        .disconnectFromServer(conn, this.clientId)
-        .catch(() => {});
       await this.sdcService.connectToServer(conn, this.clientId);
-      this.wsStatus = "Reintentando"; // Initial state, will update via event listener
-      await this.loadConnections(); // Sync is_connected ref
+      await this.loadConnections();
+      if (!this.activeConnection) {
+        this.activeConnection = conn;
+      }
 
       // Forzar la visualización de la ventana de login (Acceso Requerido)
       this.checkAndPromptJwt(true, true);
@@ -1451,7 +1479,7 @@ export class AppComponent implements OnInit, DoCheck {
     return "sandra-app://localhost";
   }
 
-  openApp(app: any) {
+  async openApp(app: any) {
     if (!this.activeConnection || this.wsStatus !== "Conectado") {
       this.showModal(
         "Sin Conexión Activa",
@@ -1470,6 +1498,22 @@ export class AppComponent implements OnInit, DoCheck {
     const appData = app._original || app;
     const targetUrl = appData.external_url || appData.externalUrl || "";
     const appId = (appData.app_id || app.id)?.toString() || "";
+    const appName = appData.name || app.name || "Aplicación";
+    const appDesc = appData.description || app.description || "Sin descripción registrada";
+
+    // Verificar conectividad real antes de abrir la pestaña o Webview
+    if (targetUrl && (targetUrl.startsWith("http://") || targetUrl.startsWith("https://"))) {
+      try {
+        const check: any = await invoke("check_app_url_reachable", { url: targetUrl });
+        if (check && check.reachable === false) {
+          this.showInactiveRouteModal(appName, appId, appDesc, targetUrl, app);
+          return;
+        }
+      } catch {
+        this.showInactiveRouteModal(appName, appId, appDesc, targetUrl, app);
+        return;
+      }
+    }
 
     let rawUrl = "";
     let isExternalMode = false;
@@ -1684,6 +1728,7 @@ export class AppComponent implements OnInit, DoCheck {
       "monitor",
       "proyectos",
       "apps",
+      "keys",
       "secure-viewer",
     ];
 
@@ -2510,6 +2555,36 @@ export class AppComponent implements OnInit, DoCheck {
     }
   }
 
+  showInactiveRouteModal(
+    name: string,
+    appId: string,
+    description: string,
+    route: string,
+    appRef: any,
+  ) {
+    this.inactiveRouteModal = {
+      show: true,
+      name: name || "Aplicación",
+      appId: appId || "N/A",
+      description: description || "Sin descripción registrada",
+      route,
+      appRef,
+    };
+    this.audioService.playSound("warning");
+  }
+
+  closeInactiveRouteModal() {
+    this.inactiveRouteModal.show = false;
+  }
+
+  retryInactiveRouteApp() {
+    const app = this.inactiveRouteModal.appRef;
+    this.inactiveRouteModal.show = false;
+    if (app) {
+      this.openApp(app);
+    }
+  }
+
   // Generic Modal Logic
   showModal(
     title: string,
@@ -2664,8 +2739,10 @@ export class AppComponent implements OnInit, DoCheck {
         "dashboard",
         "connections",
         "apps",
+        "keys",
         "security",
         "monitor",
+        "proyectos",
         "secure-viewer",
       ];
 
@@ -2677,8 +2754,10 @@ export class AppComponent implements OnInit, DoCheck {
         "dashboard",
         "connections",
         "apps",
+        "keys",
         "security",
         "monitor",
+        "proyectos",
         "system",
         "secure-viewer",
       ].includes(this.currentTabId)
@@ -3188,12 +3267,32 @@ export class AppComponent implements OnInit, DoCheck {
     const iframe = (document.getElementById(iframeId) ||
       document.getElementById(iframeExtId)) as HTMLIFrameElement;
 
-    if (iframe && iframe.contentWindow) {
-      const targetOrigin =
-        iframe.src && iframe.src.startsWith("http")
-          ? new URL(iframe.src).origin
-          : "*";
+    if (!iframe || !iframe.contentWindow || !iframe.src || iframe.src === "about:blank") {
+      return;
+    }
 
+    // Si el iframe fue bloqueado por CSP (frame-ancestors) o X-Frame-Options,
+    // WebKit deja el contentWindow en about:blank / origen null.
+    // En un iframe cross-origin válido, leer location.href lanza SecurityError.
+    try {
+      const cwHref = iframe.contentWindow.location?.href;
+      if (!cwHref || cwHref === "about:blank") {
+        return;
+      }
+    } catch {
+      // SecurityError esperado cuando un documento cross-origin cargó correctamente.
+    }
+
+    let targetOrigin = "*";
+    try {
+      if (iframe.src.startsWith("http")) {
+        targetOrigin = new URL(iframe.src).origin;
+      }
+    } catch {
+      targetOrigin = "*";
+    }
+
+    try {
       // 1. Enviar Contexto de Red y Sistema
       const contextPayload = {
         system: this.stats,
@@ -3245,6 +3344,8 @@ export class AppComponent implements OnInit, DoCheck {
           targetOrigin,
         );
       });
+    } catch (err) {
+      console.warn(`[Iframe PostMessage] No se pudo enviar contexto a ${tabId}:`, err);
     }
   }
   private async setupBackgroundTaskListener() {

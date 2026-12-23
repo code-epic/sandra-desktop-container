@@ -13,6 +13,7 @@ import { listen } from "@tauri-apps/api/event";
 import { SdcService } from "../../core/services/sdc.service";
 import { SnapService } from "../../core/services/snap.service";
 import { SecurityService } from "../../core/services/security.service";
+import { AudioService } from "../../core/services/audio.service";
 
 interface Connection {
   id?: number;
@@ -43,6 +44,8 @@ export class ConnectionsComponente implements OnInit, OnDestroy {
 
   // List
   savedConnections: Connection[] = [];
+  serverAvailability: Record<number, "checking" | "online" | "offline"> = {};
+  isScanningServers: boolean = false;
 
   // Form
   form: Connection = {
@@ -90,7 +93,8 @@ export class ConnectionsComponente implements OnInit, OnDestroy {
     private cdr: ChangeDetectorRef,
     private sdcService: SdcService,
     private snapService: SnapService,
-    private securityService: SecurityService
+    private securityService: SecurityService,
+    private audioService: AudioService,
   ) {}
 
   requestConfirm(
@@ -112,6 +116,7 @@ export class ConnectionsComponente implements OnInit, OnDestroy {
       };
     }
     this.showConfirmModal = true;
+    this.audioService.playSound("warning");
   }
 
   executeConfirm() {
@@ -158,11 +163,35 @@ export class ConnectionsComponente implements OnInit, OnDestroy {
         setTimeout(() => {
           this.showModal = false;
           this.showWelcomeModal = true;
+          this.audioService.playSound("success");
           this.loadSavedConnections().then(() => this.syncFormStatus()); // Sincronización final con DB
         }, 800);
+      } else if (status === "awaiting_auth") {
+        this.connProgress = 100;
+        this.connStatusMsg = "Perfil seleccionado. Inicie sesión JWT para abrir el canal WebSocket.";
+        if (this.form) {
+          this.form.is_connected = true;
+        }
+        setTimeout(() => {
+          this.showModal = false;
+          this.openFeedback(
+            "info",
+            "Autenticación Requerida",
+            "El servidor requiere un ticket emitido con sesión JWT para abrir el canal WebSocket. Inicie sesión desde el botón superior «Iniciar Sesión».",
+          );
+          this.loadSavedConnections().then(() => this.syncFormStatus());
+        }, 500);
+      } else if (status === "auth_expired") {
+        this.connStatusMsg = "Sesión JWT expirada o inválida.";
+        this.verifyStatus = "error";
+        setTimeout(() => {
+          this.showModal = false;
+        }, 1200);
+        this.loadSavedConnections().then(() => this.syncFormStatus());
       } else if (status === "error") {
         this.connStatusMsg = "Error en la conexión.";
         this.verifyStatus = "error";
+        this.audioService.playSound("error");
         setTimeout(() => {
           this.showModal = false;
         }, 2000);
@@ -228,9 +257,61 @@ export class ConnectionsComponente implements OnInit, OnDestroy {
   async loadSavedConnections() {
     try {
       this.savedConnections = await invoke("get_connections");
+      this.cdr.detectChanges();
+      void this.checkAllServersAvailability(false);
     } catch (error) {
       console.error("Failed to load connections", error);
     }
+  }
+
+  get availableServersCount(): number {
+    return this.savedConnections.filter(
+      (c) => c.is_connected || (c.id !== undefined && this.serverAvailability[c.id] === "online"),
+    ).length;
+  }
+
+  get activeServersCount(): number {
+    return this.savedConnections.filter((c) => !!c.is_connected).length;
+  }
+
+  async checkAllServersAvailability(manual = false) {
+    if (this.isScanningServers || this.savedConnections.length === 0) return;
+    this.isScanningServers = true;
+
+    for (const c of this.savedConnections) {
+      if (c.id !== undefined) {
+        this.serverAvailability[c.id] = "checking";
+      }
+    }
+    this.cdr.detectChanges();
+
+    await Promise.all(
+      this.savedConnections.map(async (c) => {
+        if (c.id === undefined) return;
+        try {
+          const isUp = await invoke<boolean>("verify_connection_status", {
+            ip: c.ip_address,
+            port: Number(c.port),
+          });
+          this.serverAvailability[c.id] = isUp ? "online" : "offline";
+        } catch {
+          this.serverAvailability[c.id] = "offline";
+        }
+      }),
+    );
+
+    this.isScanningServers = false;
+    if (manual) {
+      const avail = this.availableServersCount;
+      this.audioService.playSound(avail > 0 ? "success" : "warning");
+      this.snapService.show(
+        `${avail} de ${this.savedConnections.length} servidores disponibles`,
+        undefined,
+        avail > 0 ? "success" : "warning",
+        avail > 0 ? "fa-check-circle" : "fa-exclamation-triangle",
+      );
+    }
+    this.cdr.detectChanges();
   }
 
   // --- Verification Logic ---
@@ -256,8 +337,9 @@ export class ConnectionsComponente implements OnInit, OnDestroy {
     }, 800);
   }
 
-  async verifyHost() {
+  async verifyHost(manual = false) {
     this.verifyStatus = "checking";
+    this.cdr.detectChanges();
     try {
       const isUp = await invoke("verify_connection_status", {
         ip: this.form.ip_address,
@@ -267,13 +349,27 @@ export class ConnectionsComponente implements OnInit, OnDestroy {
       if (isUp) {
         this.verifyStatus = "success";
         this.isHostAvailable = true;
+        if (this.form.id !== undefined) this.serverAvailability[this.form.id] = "online";
+        if (manual) {
+          this.audioService.playSound("success");
+          this.snapService.show("Servidor disponible", undefined, "success", "fa-check-circle");
+        }
       } else {
         this.verifyStatus = "error";
         this.isHostAvailable = false;
+        if (this.form.id !== undefined) this.serverAvailability[this.form.id] = "offline";
+        if (manual) {
+          this.audioService.playSound("warning");
+          this.snapService.show("Servidor sin respuesta", undefined, "warning", "fa-exclamation-triangle");
+        }
       }
     } catch (err) {
       this.verifyStatus = "error";
       this.isHostAvailable = false;
+      if (this.form.id !== undefined) this.serverAvailability[this.form.id] = "offline";
+      if (manual) this.audioService.playSound("error");
+    } finally {
+      this.cdr.detectChanges();
     }
   }
 
@@ -362,11 +458,19 @@ export class ConnectionsComponente implements OnInit, OnDestroy {
     try {
       this.connectionState = "connecting";
 
-      // If we are just "Testing" (no ID), this might fail if backend requires ID?
-      // Backend connects using the struct, ID is optional for update but Connect usually works.
+      // Adjuntar el JWT de la sesión activa si el formulario no lo tenía cargado
+      let currentJwt = this.form.jwt;
+      if (!currentJwt) {
+        try {
+          const uiCfg = JSON.parse(localStorage.getItem("sdc_ui_config") || "{}");
+          const varName = uiCfg?.access?.jwtVariableName || "token";
+          const target = uiCfg?.access?.jwtStorage === "sessionStorage" ? sessionStorage : localStorage;
+          currentJwt = target.getItem(varName) || localStorage.getItem("token") || sessionStorage.getItem("token") || undefined;
+        } catch {}
+      }
 
       await invoke("connect_to_server", {
-        connData: this.form,
+        connData: { ...this.form, jwt: currentJwt || this.form.jwt },
         clientId: this.clientId,
       });
     } catch (err) {
@@ -407,6 +511,9 @@ export class ConnectionsComponente implements OnInit, OnDestroy {
     this.feedbackTitle = title;
     this.feedbackMessage = msg;
     this.showFeedbackModal = true;
+    this.audioService.playSound(
+      type === "error" ? "error" : type === "success" ? "success" : "alert",
+    );
   }
 
   closeFeedback() {

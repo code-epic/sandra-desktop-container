@@ -734,3 +734,58 @@
   left: auto;
   color: #29b6f6;
 }
+
+/* --- Tag de disponibilidad de URL en Dashboard --- */
+.chip-scan .chip-icon {
+  background: #ecfdf5;
+  color: #059669;
+}
+.chip-scan:hover { border-color: #a7f3d0; }
+
+.tile-ping-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.62rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: #f1f5f9;
+  color: #64748b;
+  z-index: 5;
+  transition: background 0.2s ease, color 0.2s ease;
+}
+
+.tile-ping-badge .ping-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.tile-ping-badge.ping-online {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.tile-ping-badge.ping-online .ping-dot {
+  animation: dashPingPulse 1.8s ease-in-out infinite;
+}
+
+.tile-ping-badge.ping-offline {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.tile-ping-badge.ping-checking {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+@keyframes dashPingPulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.35); opacity: 0.55; }
+}

@@ -4,6 +4,9 @@ use tauri::http::{header::CONTENT_TYPE, Response};
 use tauri::AppHandle;
 
 use super::auditor::{emit_network_log, NetworkEventDetails, NetworkEventPayload};
+use super::utils::{
+    apply_sandra_iframe_headers, apply_sandra_upstream_headers, is_blocked_upstream_response_header,
+};
 
 static BYPASS_CLIENTS: OnceLock<Mutex<HashMap<String, reqwest::blocking::Client>>> =
     OnceLock::new();
@@ -54,23 +57,6 @@ pub fn proxy_bypass_url(
     for (name, val) in request.headers().iter() {
         let name_str = name.as_str().to_lowercase();
 
-        // Lista blanca de headers permitidos
-        let allowed = [
-            "accept",
-            "accept-encoding",
-            "accept-language",
-            "cache-control",
-            "connection",
-            "content-length",
-            "content-type",
-            "origin",
-            "pragma",
-            "priority",
-            "upgrade-insecure-requests",
-            "user-agent",
-            "x-requested-with",
-        ];
-
         // NO pasar headers que manejamos manualmente o que reqwest debe manejar
         let blacklisted = [
             "origin",
@@ -80,9 +66,10 @@ pub fn proxy_bypass_url(
             "content-length",
             "connection",
             "accept-encoding",
+            "x-sdc-fetch",
         ];
 
-        if allowed.contains(&name_str.as_str()) && !blacklisted.contains(&name_str.as_str()) {
+        if !blacklisted.contains(&name_str.as_str()) {
             req = req.header(name, val);
             if let Ok(v) = val.to_str() {
                 audit.insert(name.as_str().to_string(), v.to_string());
@@ -119,6 +106,8 @@ pub fn proxy_bypass_url(
             req = req.header("Referer", remote_url);
         }
     }
+
+    req = apply_sandra_upstream_headers(req, remote_url, app_id);
 
     // Body exacto
     let body = request.body().clone();
@@ -167,18 +156,27 @@ pub fn proxy_bypass_url(
             };
 
             // Calcular el server_base correctamente - debe incluir /backend/web
-            let server_base = if let Some(idx) = remote_url.find("/backend/web") {
-                &remote_url[..idx + "/backend/web".len()]
-            } else if let Some(idx) = remote_url.find("/in_farmacia/") {
-                &remote_url[..idx + "/in_farmacia".len()]
+            let server_base = if let Ok(parsed) = url::Url::parse(remote_url) {
+                format!(
+                    "{}://{}{}",
+                    parsed.scheme(),
+                    parsed.host_str().unwrap_or(""),
+                    if let Some(p) = parsed.port() {
+                        format!(":{}", p)
+                    } else {
+                        String::new()
+                    }
+                )
             } else {
-                remote_url.trim_end_matches('/')
+                remote_url.trim_end_matches('/').to_string()
             };
 
+            let is_in_farmacia = remote_url.contains("/in_farmacia");
             let script = format!(
                 r##"<script>
 (function(){{
     const SERVER_ORIGIN = "{}";
+    const IS_IN_FARMACIA = {};
     let baseOrigin = window.location.origin;
     if (!baseOrigin || baseOrigin === "null" || baseOrigin === "opaque") {{
         baseOrigin = "{}";
@@ -198,14 +196,19 @@ pub fn proxy_bypass_url(
             return PROXY_PATH + (path.startsWith('/') ? path : '/' + path);
         }}
         
+        // Rutas relativas API (/v1/...) siempre se reenvían por el proxy Bypass
+        if (url.startsWith('/v1/')) {{
+            return PROXY_PATH + url;
+        }}
+
         // Si es path absoluto que empieza con /in_farmacia/
         if (url.startsWith('/in_farmacia/')) {{
             return PROXY_PATH + url;
         }}
         
-        // Si es path absoluto que empieza con /backend/ o /assets/
+        // Rutas /backend/ o /assets/: solo anteponer /in_farmacia si el destino pertenece a /in_farmacia
         if (url.startsWith('/backend/') || url.startsWith('/assets/')) {{
-            return PROXY_PATH + '/in_farmacia' + url;
+            return IS_IN_FARMACIA ? (PROXY_PATH + '/in_farmacia' + url) : (PROXY_PATH + url);
         }}
         
         // Si es una URL relativa (no empieza con / ni http)
@@ -306,7 +309,7 @@ pub fn proxy_bypass_url(
     }}
 }})();
 </script>"##,
-                server_base, base_url_prefix, app_id, app_id
+                server_base, is_in_farmacia, base_url_prefix, app_id, app_id
             );
 
             // Insertar script al INICIO del head (para ejecutarse antes que los assets)
@@ -360,9 +363,8 @@ pub fn proxy_bypass_url(
     let mut rb = Response::builder().status(status.as_u16());
     for (n, v) in headers.iter() {
         let n_str = n.as_str().to_lowercase();
-        // ESTO ES CLAVE: No enviamos Set-Cookie al frontend. Rust se queda con las cookies.
-        if n_str != "set-cookie" && n_str != "content-security-policy" && n_str != "x-frame-options"
-        {
+        // ESTO ES CLAVE: No enviamos Set-Cookie ni cabeceras restrictivas al frontend. Rust se queda con las cookies.
+        if !is_blocked_upstream_response_header(&n_str) {
             // Fix: Reescribir Location para que el WebView siga en el proxy
             if n_str == "location" {
                 if let Ok(loc_str) = v.to_str() {
@@ -385,8 +387,5 @@ pub fn proxy_bypass_url(
         }
     }
 
-    Ok(rb
-        .header("Access-Control-Allow-Origin", "*")
-        .header("X-Frame-Options", "ALLOWALL")
-        .body(body_bytes)?)
+    Ok(apply_sandra_iframe_headers(rb).body(body_bytes)?)
 }

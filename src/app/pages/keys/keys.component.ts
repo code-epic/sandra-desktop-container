@@ -99,11 +99,14 @@ export class KeysComponent implements OnInit, OnDestroy {
   createConfirm = "";
   createError = "";
   creating = false;
+  showCreatePass = false;
+  showCreateConfirm = false;
 
   // --- Desbloqueo ---
   unlockPasskey = "";
   unlockError = "";
   unlocking = false;
+  showUnlockPass = false;
 
   // --- Recuperación ---
   showRecovery = false;
@@ -112,6 +115,8 @@ export class KeysComponent implements OnInit, OnDestroy {
   recoveryConfirm = "";
   recoveryError = "";
   recovering = false;
+  showRecoveryPass = false;
+  showRecoveryConfirm = false;
 
   // --- Frase de recuperación recién generada ---
   generatedPhrase = "";
@@ -156,6 +161,7 @@ export class KeysComponent implements OnInit, OnDestroy {
   };
   keyFormError = "";
   savingKey = false;
+  showKeyFormSecret = false;
 
   // --- Clave recién generada ---
   showGeneratedKey = false;
@@ -310,6 +316,8 @@ export class KeysComponent implements OnInit, OnDestroy {
       this.showPhraseModal = true;
       this.createPasskey = "";
       this.createConfirm = "";
+      this.showCreatePass = false;
+      this.showCreateConfirm = false;
       await this.refreshStatus();
     } catch (e) {
       this.createError = "No se pudo crear la bóveda: " + this.errMsg(e);
@@ -333,6 +341,7 @@ export class KeysComponent implements OnInit, OnDestroy {
       this.status = res;
       this.unlocked = !!res?.unlocked;
       this.unlockPasskey = "";
+      this.showUnlockPass = false;
       if (this.unlocked) {
         this.importNotice = "";
         await this.loadList();
@@ -354,6 +363,8 @@ export class KeysComponent implements OnInit, OnDestroy {
   toggleRecovery(): void {
     this.showRecovery = !this.showRecovery;
     this.recoveryError = "";
+    this.showRecoveryPass = false;
+    this.showRecoveryConfirm = false;
     if (!this.showRecovery) {
       this.recoveryPhraseInput = "";
       this.recoveryNewPasskey = "";
@@ -361,10 +372,45 @@ export class KeysComponent implements OnInit, OnDestroy {
     }
   }
 
+  get recoveryWordsList(): string[] {
+    const raw = (this.recoveryPhraseInput || "").trim();
+    if (!raw) return [];
+    return raw
+      .split(/[\s,;|\-]+/)
+      .map((w) => w.trim().toLowerCase())
+      .filter((w) => w.length > 0);
+  }
+
+  get recoveryWordCount(): number {
+    return this.recoveryWordsList.length;
+  }
+
+  async pasteRecoveryPhrase(): Promise<void> {
+    try {
+      const clip = await navigator.clipboard.readText();
+      if (clip && clip.trim()) {
+        this.recoveryPhraseInput = clip.trim();
+        this.recoveryError = "";
+      }
+    } catch {
+      this.showToast("Use Cmd+V o Ctrl+V para pegar la frase", "info");
+    }
+  }
+
+  clearRecoveryPhrase(): void {
+    this.recoveryPhraseInput = "";
+    this.recoveryError = "";
+  }
+
   async recoverVault(): Promise<void> {
     this.recoveryError = "";
-    if (!this.recoveryPhraseInput.trim()) {
+    const words = this.recoveryWordsList;
+    if (words.length === 0) {
       this.recoveryError = "Ingrese la frase de recuperación de 12 palabras.";
+      return;
+    }
+    if (words.length !== 12) {
+      this.recoveryError = `La frase debe contener exactamente 12 palabras (detectadas: ${words.length}).`;
       return;
     }
     if (this.recoveryNewPasskey.length < 8) {
@@ -377,15 +423,19 @@ export class KeysComponent implements OnInit, OnDestroy {
       return;
     }
 
+    const normalizedPhrase = words.join("-");
+
     this.recovering = true;
     try {
       await invoke("keys_recover", {
-        phrase: this.recoveryPhraseInput.trim(),
+        phrase: normalizedPhrase,
         newPasskey: this.recoveryNewPasskey,
       });
       this.recoveryPhraseInput = "";
       this.recoveryNewPasskey = "";
       this.recoveryConfirm = "";
+      this.showRecoveryPass = false;
+      this.showRecoveryConfirm = false;
       this.showRecovery = false;
       await this.refreshStatus();
       if (this.unlocked) {
@@ -625,7 +675,7 @@ export class KeysComponent implements OnInit, OnDestroy {
   get phraseWords(): string[] {
     const phrase = (this.generatedPhrase || "").trim();
     if (!phrase) return [];
-    return phrase.split(/\s+/).filter((w) => w.length > 0);
+    return phrase.split(/[\s,-]+/).filter((w) => w.length > 0);
   }
 
   get filteredFiles(): FileEntry[] {
@@ -714,6 +764,7 @@ export class KeysComponent implements OnInit, OnDestroy {
     this.keyFormMode = "generate";
     this.keyForm = { login: "", secret: "", category: "", host: "", note: "" };
     this.keyFormError = "";
+    this.showKeyFormSecret = false;
     this.showKeyForm = true;
   }
 
@@ -721,6 +772,7 @@ export class KeysComponent implements OnInit, OnDestroy {
     this.keyFormMode = "save";
     this.keyForm = { login: "", secret: "", category: "", host: "", note: "" };
     this.keyFormError = "";
+    this.showKeyFormSecret = false;
     this.showKeyForm = true;
   }
 
@@ -728,6 +780,7 @@ export class KeysComponent implements OnInit, OnDestroy {
     this.showKeyForm = false;
     this.keyForm = { login: "", secret: "", category: "", host: "", note: "" };
     this.keyFormError = "";
+    this.showKeyFormSecret = false;
   }
 
   async submitKeyForm(): Promise<void> {
@@ -1352,11 +1405,17 @@ export class KeysComponent implements OnInit, OnDestroy {
     this.confirmState.show = false;
     this.confirmAction = null;
     this.unlockPasskey = "";
+    this.showUnlockPass = false;
     this.createPasskey = "";
     this.createConfirm = "";
+    this.showCreatePass = false;
+    this.showCreateConfirm = false;
     this.recoveryPhraseInput = "";
     this.recoveryNewPasskey = "";
     this.recoveryConfirm = "";
+    this.showRecoveryPass = false;
+    this.showRecoveryConfirm = false;
+    this.showKeyFormSecret = false;
     this.showRecovery = false;
     this.keySearch = "";
     this.fileSearch = "";

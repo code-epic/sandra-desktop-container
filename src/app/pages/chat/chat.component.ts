@@ -18,6 +18,7 @@ import { SdcService } from "../../core/services/sdc.service";
 import { Subscription } from "rxjs";
 import { invoke } from "@tauri-apps/api/core";
 import { SecurityService } from "../../core/services/security.service";
+import { AudioService } from "../../core/services/audio.service";
 
 // ─── Interfaces ─────────────────────────────────────────────────────────────
 
@@ -142,7 +143,8 @@ export class ChatComponent implements OnInit, OnChanges, OnDestroy, AfterViewChe
   constructor(
     private wsService: WebSocketService,
     private sdcService: SdcService,
-    private securityService: SecurityService
+    private securityService: SecurityService,
+    private audioService: AudioService
   ) { }
 
   // ─── Lifecycle ─────────────────────────────────────────────────────────────
@@ -679,55 +681,11 @@ export class ChatComponent implements OnInit, OnChanges, OnDestroy, AfterViewChe
   }
 
   private playSendSound() {
-    try {
-      const ctx = this.getAudioContext();
-      if (!ctx) return;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(600, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(300, ctx.currentTime + 0.1);
-      gain.gain.setValueAtTime(0, ctx.currentTime);
-      gain.gain.linearRampToValueAtTime(0.5, ctx.currentTime + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.1);
-      osc.start(ctx.currentTime);
-      osc.stop(ctx.currentTime + 0.1);
-    } catch { }
+    this.audioService.playSound('chat');
   }
 
   private playNotificationSound() {
-    try {
-      const ctx = this.getAudioContext();
-      if (!ctx) return;
-      
-      const playTone = (freq: number, startTime: number, duration: number, volume: number) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        
-        // Onda 'sine' (senoidal) para suavidad tipo "cristal"
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(freq, startTime);
-        
-        gain.gain.setValueAtTime(0, startTime);
-        // Ataque ultra rápido para darle "punch" inicial (UI moderno)
-        gain.gain.linearRampToValueAtTime(volume, startTime + 0.015);
-        // Decaimiento sutil para simular acústica
-        gain.gain.exponentialRampToValueAtTime(0.001, startTime + duration);
-        
-        osc.start(startTime);
-        osc.stop(startTime + duration);
-      };
-
-      const now = ctx.currentTime;
-      // Doble tono moderno tipo iMessage / Telegram. Subimos el volumen a 0.3 y 0.4.
-      playTone(659.25, now, 0.15, 0.3);         // Mi (E5)
-      playTone(880.00, now + 0.12, 0.30, 0.4);  // La (A5)
-
-    } catch(e) {}
+    this.audioService.playSound('chat');
   }
 
   private checkAndSendPendingMessages() {

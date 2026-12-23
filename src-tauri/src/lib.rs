@@ -102,6 +102,7 @@ pub fn run() {
             commands::apps::update_app_repo,
             commands::apps::delete_app_repo,
             commands::apps::verify_app_installed,
+            commands::apps::check_app_url_reachable,
             commands::apps::get_all_apps,
             commands::apps::create_app,
             commands::apps::update_app,
@@ -188,6 +189,7 @@ pub fn run() {
             commands::biometrics::delete_biometric_profile,
             commands::biometrics::get_all_biometric_profiles,
             commands::biometrics::get_biometric_clean_photo,
+            commands::biometrics::migrate_biometric_template,
             commands::biometrics::clear_biometric_vault,
             // Keys / Vault Module (sandra_crypt_passwd)
             commands::keys::keys_vault_status,

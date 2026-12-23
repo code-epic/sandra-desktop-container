@@ -4,7 +4,7 @@ use tauri::{AppHandle, Emitter};
 use serde_json;
 use rusqlite;
 
-fn get_auth_headers(hash: &str, temp_auth_token: Option<String>) -> Result<reqwest::header::HeaderMap, String> {
+pub(crate) fn get_auth_headers(hash: &str, temp_auth_token: Option<String>) -> Result<reqwest::header::HeaderMap, String> {
     let mut headers = reqwest::header::HeaderMap::new();
     headers.insert(
         reqwest::header::CONTENT_TYPE,

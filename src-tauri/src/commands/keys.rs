@@ -860,9 +860,28 @@ pub fn keys_recover(
     let (vault, _path) = open_existing(&app)?;
 
     let slot = vault.read_recovery_slot().map_err(err_msg)?;
-    let recovery_kek = derive_kek(&phrase, &slot.salt).map_err(err_msg)?;
-    let dek_plain = decrypt_blob(&recovery_kek, &slot.nonce, &slot.enc_dek)
-        .map_err(|_| "Frase de recuperación incorrecta.".to_string())?;
+
+    // Normalizar separadores (espacios, saltos de línea, comas o guiones) al formato canónico con guiones
+    let normalized_words: Vec<String> = phrase
+        .split(|c: char| c.is_whitespace() || c == '-' || c == ',' || c == ';')
+        .map(|w| w.trim().to_lowercase())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let canonical_phrase = normalized_words.join("-");
+
+    let dek_plain = {
+        let recovery_kek = derive_kek(&canonical_phrase, &slot.salt).map_err(err_msg)?;
+        match decrypt_blob(&recovery_kek, &slot.nonce, &slot.enc_dek) {
+            Ok(plain) => plain,
+            Err(_) if canonical_phrase != phrase.trim() => {
+                // Fallback a la cadena literal por compatibilidad con frases personalizadas previas
+                let raw_kek = derive_kek(phrase.trim(), &slot.salt).map_err(err_msg)?;
+                decrypt_blob(&raw_kek, &slot.nonce, &slot.enc_dek)
+                    .map_err(|_| "Frase de recuperación incorrecta.".to_string())?
+            }
+            Err(_) => return Err("Frase de recuperación incorrecta.".to_string()),
+        }
+    };
 
     if dek_plain.len() != 32 {
         return Err("DEK de longitud inválida en la bóveda.".to_string());

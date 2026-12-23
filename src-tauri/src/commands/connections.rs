@@ -287,35 +287,11 @@ pub async fn save_setup_data(
 pub async fn connect_to_server(
     state: tauri::State<'_, DbState>,
     conn_task: tauri::State<'_, crate::ConnectionTask>,
+    ws_status_state: tauri::State<'_, crate::WsStatus>,
     app_handle: AppHandle,
     conn_data: Connection,
     client_id: String,
 ) -> Result<(), String> {
-    // Obtener el nombre descriptivo de la máquina para usarlo en el handshake
-    let machine_name: String = {
-        let conn = state.0.lock().unwrap();
-        conn.query_row(
-            "SELECT value FROM config WHERE key = 'machine_name'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap_or_else(|_| "SDC-Node".to_string())
-    };
-
-    let host = conn_data
-        .wss_host
-        .clone()
-        .unwrap_or(conn_data.ip_address.clone());
-    let port = conn_data.wss_port.unwrap_or(8443);
-
-    // Inyectar el machine_name en la URL
-    let url = format!(
-        "wss://{}:{}/sandra_ws?userId={}&userName={}",
-        host, port, client_id, machine_name
-    );
-
-    println!("🔌 Iniciando conexión segura a: {}", url);
-
     // 1. Abort previous task if any (drop the lock immediately)
     {
         let mut handle_guard = conn_task.0.lock().unwrap();
@@ -325,30 +301,89 @@ pub async fn connect_to_server(
         }
     }
 
-    // Update DB status
+    // 2. Resolver machine_name, hash y JWT activo desde parámetros o SQLite
     let mut db_hash_opt: Option<String> = None;
-    {
+    let mut db_jwt_opt: Option<String> = None;
+    let passed_jwt = conn_data
+        .jwt
+        .clone()
+        .map(|t| t.trim().to_string())
+        .filter(|t| t.len() > 20 && t.contains('.'));
+
+    let machine_name: String = {
         let conn = state.0.lock().unwrap();
+        let m_name = conn
+            .query_row(
+                "SELECT value FROM config WHERE key = 'machine_name'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or_else(|_| "SDC-Node".to_string());
+
         let _ = conn.execute("UPDATE connections SET is_connected = 0", []);
+
         if let Some(id) = conn_data.id {
             let _ = conn.execute(
                 "UPDATE connections SET is_connected = 1 WHERE id = ?1",
                 [id],
             );
-            if let Ok(h) =
-                conn.query_row("SELECT hash FROM connections WHERE id = ?1", [id], |row| {
-                    row.get::<_, Option<String>>(0)
-                })
-            {
+            if let Some(ref jwt_val) = passed_jwt {
+                let _ = conn.execute(
+                    "UPDATE connections SET jwt = ?1 WHERE id = ?2",
+                    rusqlite::params![jwt_val, id],
+                );
+            }
+            if let Ok((h, j)) = conn.query_row(
+                "SELECT hash, jwt FROM connections WHERE id = ?1",
+                [id],
+                |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, Option<String>>(1)?)),
+            ) {
                 db_hash_opt = h;
+                db_jwt_opt = j;
+            }
+        } else {
+            let _ = conn.execute(
+                "UPDATE connections SET is_connected = 1 WHERE ip_address = ?1 AND port = ?2",
+                rusqlite::params![conn_data.ip_address, conn_data.port],
+            );
+            if let Some(ref jwt_val) = passed_jwt {
+                let _ = conn.execute(
+                    "UPDATE connections SET jwt = ?1 WHERE ip_address = ?2 AND port = ?3",
+                    rusqlite::params![jwt_val, conn_data.ip_address, conn_data.port],
+                );
+            }
+            if let Ok((h, j)) = conn.query_row(
+                "SELECT hash, jwt FROM connections WHERE ip_address = ?1 AND port = ?2 ORDER BY id DESC LIMIT 1",
+                rusqlite::params![conn_data.ip_address, conn_data.port],
+                |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, Option<String>>(1)?)),
+            ) {
+                db_hash_opt = h;
+                db_jwt_opt = j;
             }
         }
-    }
 
-    // Capture IDs for the background thread
+        m_name
+    };
+
+    let effective_jwt = passed_jwt.or_else(|| {
+        db_jwt_opt
+            .map(|t| t.trim().to_string())
+            .filter(|t| t.len() > 20 && t.contains('.'))
+    });
+
+    // El nuevo handshake WS/WSS requiere un ticket efímero emitido con JWT (POST v1/api/sandra_ws/ticket).
+    // Si aún no hay sesión JWT iniciada, dejamos el perfil seleccionado en estado awaiting_auth sin disparar errores.
+    let Some(initial_jwt) = effective_jwt else {
+        println!("🔐 [WS] Perfil seleccionado sin JWT activo aún. Esperando login para solicitar ticket WS.");
+        if let Ok(mut st) = ws_status_state.0.lock() {
+            *st = "awaiting_auth".to_string();
+        }
+        let _ = app_handle.emit("connection-status", "awaiting_auth");
+        return Ok(());
+    };
+
     let conn_id_i64 = conn_data.id.map(|n| n as i64);
 
-    // Obtener el hash desde DB o generar (priorizando DB > parámetro > nuevo)
     let secret_hash = if let Some(h) = db_hash_opt.filter(|h| !h.is_empty()) {
         h
     } else if let Some(h) = conn_data.hash.clone().filter(|h| !h.is_empty()) {
@@ -359,13 +394,28 @@ pub async fn connect_to_server(
             .username
             .clone()
             .unwrap_or_else(|| conn_data.name.clone());
-        crate::sha256::Sha256Service::hash(&format!("{}{}", stats.mac_address, account))
+        let mut h = crate::sha256::Sha256Service::hash(&format!("{}{}", stats.mac_address, account));
+        if h.len() > 32 {
+            h.truncate(32);
+        }
+        h
     };
 
-    // 2. Spawn new task and save handle
+    let ws_config = remote_control::WsConnectionConfig {
+        api_host: conn_data.ip_address.clone(),
+        api_port: conn_data.port,
+        wss_host: conn_data.wss_host.clone().filter(|s| !s.trim().is_empty()),
+        wss_port: conn_data.wss_port.filter(|&p| p > 0),
+        connection_id: conn_id_i64,
+        client_id,
+        secret_hash,
+        initial_jwt,
+        machine_name,
+    };
+
+    // 3. Spawn new background listener task with ticket acquisition
     let handle = tauri::async_runtime::spawn(async move {
-        remote_control::start_remote_listener(url, app_handle, conn_id_i64, client_id, secret_hash)
-            .await;
+        remote_control::start_remote_listener(ws_config, app_handle).await;
     });
 
     {

@@ -79,8 +79,8 @@
         <!-- Angle Badge Steps (FaceID style checklist) -->
         <div class="angle-steps-grid" *ngIf="currentStep === 'scanning'">
           <div class="angle-pill" [class.done]="completedAngles.center" [class.current]="currentAngleStep === 0">
-            <i class="fas" [ngClass]="completedAngles.center ? 'fa-circle-check text-success' : 'fa-user'"></i>
-            <span>1. Frontal</span>
+            <i class="fas" [ngClass]="completedAngles.center ? 'fa-circle-check text-success' : 'fa-eye'"></i>
+            <span>1. Frontal + Parpadeo</span>
           </div>
           <div class="angle-pill" [class.done]="completedAngles.left" [class.current]="currentAngleStep === 1">
             <i class="fas" [ngClass]="completedAngles.left ? 'fa-circle-check text-success' : 'fa-arrow-turn-left'"></i>

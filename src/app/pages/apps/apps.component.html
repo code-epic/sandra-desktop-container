@@ -12,6 +12,11 @@
             </div>
         </div>
         <div class="header-actions">
+            <button class="btn-header-secondary" (click)="scanAppsStatus(true)" [disabled]="isScanningApps"
+                title="Verificar estado de conexión de las URLs">
+                <i class="fas" [class.fa-satellite-dish]="!isScanningApps" [class.fa-sync-alt]="isScanningApps" [class.fa-spin]="isScanningApps"></i>
+                {{ isScanningApps ? 'Escaneando...' : 'Verificar Rutas' }}
+            </button>
             <button class="btn-header-action" (click)="openAddModal()">
                 <i class="fas fa-plus"></i> Nueva App
             </button>
@@ -50,10 +55,21 @@
                 </div>
                 <div class="tile-info">
                     <span class="name">{{ app.name }}</span>
-                    <span class="meta">
-                        <span class="status-dot" [class.active]="app.is_installed"></span>
-                        {{ app.is_installed ? 'Instalado' : 'Disponible' }}
-                    </span>
+                    <div class="tile-meta-row">
+                        <span class="meta">
+                            <span class="status-dot" [class.active]="app.is_installed"></span>
+                            {{ app.is_installed ? 'Instalado' : 'Disponible' }}
+                        </span>
+                        <span class="app-conn-pill" *ngIf="isWebUrl(app.external_url)"
+                            [class.conn-online]="appUrlStatus[app.app_id] === 'online'"
+                            [class.conn-offline]="appUrlStatus[app.app_id] === 'offline'"
+                            [class.conn-checking]="appUrlStatus[app.app_id] === 'checking'"
+                            [title]="app.external_url">
+                            <i class="fas fa-circle-notch fa-spin" *ngIf="appUrlStatus[app.app_id] === 'checking'"></i>
+                            <span class="conn-dot" *ngIf="appUrlStatus[app.app_id] !== 'checking'"></span>
+                            {{ appUrlStatus[app.app_id] === 'online' ? 'Activa' : (appUrlStatus[app.app_id] === 'checking' ? 'Ping...' : 'Inactiva') }}
+                        </span>
+                    </div>
                 </div>
             </div>
 
@@ -74,9 +90,35 @@
     </div>
 </div>
 
-<!-- Modal para Crear/Editar (Tabbed Matte Version) -->
-<div class="modal-overlay" *ngIf="showModal">
-    <div class="modal-card wide-modal simple-modal fade-in-up">
+<!-- Modal para Crear/Editar (Mejorado + Animado) -->
+<div class="app-modal-overlay" *ngIf="showModal" (click)="closeModal()">
+    <div class="modal-card wide-modal simple-modal app-editor-modal" (click)="$event.stopPropagation()">
+
+        <!-- Header Mejorado -->
+        <div class="editor-modal-header">
+            <div class="editor-header-left">
+                <div class="editor-header-icon">
+                    <i [class]="currentApp.icon || 'fas fa-cube'"></i>
+                </div>
+                <div>
+                    <h3 class="editor-modal-title">{{ isEditing ? 'Editar Aplicación' : 'Nueva Aplicación' }}</h3>
+                    <p class="editor-modal-sub">{{ isEditing ? (currentApp.app_id || 'Configuración de módulo') : 'Registra una nueva aplicación o ruta web en Sandra' }}</p>
+                </div>
+            </div>
+            <div class="editor-header-right">
+                <span class="app-conn-pill" *ngIf="isWebUrl(currentApp.external_url)"
+                    [class.conn-online]="formUrlStatus === 'online'"
+                    [class.conn-offline]="formUrlStatus === 'offline'"
+                    [class.conn-checking]="formUrlStatus === 'checking'">
+                    <i class="fas fa-circle-notch fa-spin" *ngIf="formUrlStatus === 'checking'"></i>
+                    <span class="conn-dot" *ngIf="formUrlStatus !== 'checking'"></span>
+                    {{ formUrlStatus === 'online' ? 'Ruta Activa' : (formUrlStatus === 'checking' ? 'Verificando...' : (formUrlStatus === 'offline' ? 'Sin Conexión' : 'Sin Probar')) }}
+                </span>
+                <button type="button" class="btn-close-editor" (click)="closeModal()" title="Cerrar">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+        </div>
 
         <!-- Tab Navigation Header -->
         <div class="modal-tabs">
@@ -91,7 +133,7 @@
         <div class="modal-body scrollable-y">
 
             <!-- TAB 1: GENERAL CONFIGURATION -->
-            <div *ngIf="activeTab === 'general'" class="fade-in">
+            <div *ngIf="activeTab === 'general'" class="fade-in general-form-stack">
                 <!-- IDENTITY ROW -->
                 <div class="simple-identity-row">
                     <div class="simple-icon-selector" (click)="showIconPicker = !showIconPicker" title="Cambiar icono">
@@ -124,11 +166,18 @@
                 </div>
 
                 <!-- CONNECTIVITY GRID -->
-                <div class="row-grid-2" style="margin-top: 25px;">
+                <div class="row-grid-2">
                     <div class="input-card">
-                        <div class="input-label"><i class="fas fa-link"></i> Endpoint / URL de Destino</div>
-                        <input type="text" [(ngModel)]="currentApp.external_url" placeholder="http://localhost:4200"
-                            class="input-field-clean">
+                        <div class="input-label-row">
+                            <div class="input-label"><i class="fas fa-link"></i> Endpoint / URL de Destino</div>
+                            <button type="button" class="btn-inline-ping" *ngIf="isWebUrl(currentApp.external_url)"
+                                (click)="testFormUrl(true)" [disabled]="formUrlStatus === 'checking'">
+                                <i class="fas" [class.fa-satellite-dish]="formUrlStatus !== 'checking'" [class.fa-circle-notch]="formUrlStatus === 'checking'" [class.fa-spin]="formUrlStatus === 'checking'"></i>
+                                Probar
+                            </button>
+                        </div>
+                        <input type="text" [(ngModel)]="currentApp.external_url" (ngModelChange)="formUrlStatus = 'idle'"
+                            placeholder="https://localhost/consola/" class="input-field-clean">
                     </div>
                     <div class="input-card">
                         <div class="input-label"><i class="fab fa-git-alt"></i> Repositorio Fuente</div>
@@ -137,7 +186,7 @@
                     </div>
                 </div>
 
-                <div class="input-card" style="margin-top: 20px;">
+                <div class="input-card">
                     <div class="input-label"><i class="fas fa-folder-tree"></i> Contexto de Aplicación (Base Path)</div>
                     <input type="text" [(ngModel)]="currentApp.base_path" placeholder="Ej: /gdoc/"
                         class="input-field-clean monospace">
@@ -232,79 +281,81 @@
                     <i class="fas fa-star"></i> Favorito
                 </label>
             </div>
-            <div style="display: flex; gap: 10px;">
-                <button class="btn-setup-back" (click)="closeModal()">Cancelar</button>
-                <button class="btn-setup-next" (click)="saveApp()">{{ isEditing ? 'Guardar Cambios' : 'Crear Aplicación'
-                    }}</button>
+            <div class="editor-footer-btns">
+                <button type="button" class="btn-setup-back" (click)="closeModal()">Cancelar</button>
+                <button type="button" class="btn-setup-next" (click)="saveApp()">{{ isEditing ? 'Guardar Cambios' : 'Crear Aplicación' }}</button>
             </div>
         </div>
     </div>
 </div>
 
-<!-- Modal Confirmación Eliminar (High-Fidelity Match) -->
-<div class="modal-overlay" *ngIf="showDeleteModal" style="margin: 0px; padding: 0px;">
-    <div class="modal-card certificate-modal-card fade-in-up" style=" padding: 0px;">
-        <div class="cert-header alert">
-            <div class="cert-icon-circle">
-                <i class="fas fa-trash-alt"></i>
-            </div>
-
+<!-- Modal Confirmación Eliminar (Estilo Guardar Registros Animado) -->
+<div class="app-modal-overlay" *ngIf="showDeleteModal" (click)="cancelDelete()">
+    <div class="app-modal-card" (click)="$event.stopPropagation()">
+        <div class="app-avatar-badge tone-danger">
+            <span class="app-avatar-ring"></span>
+            <i class="fas fa-trash-alt"></i>
         </div>
+        <div class="app-modal-body">
+            <h3 class="app-modal-title">Desinstalar Aplicación</h3>
+            <p class="app-modal-subtitle">
+                ¿Estás seguro de que deseas eliminar esta aplicación permanentemente de la base de datos local?
+            </p>
 
-        <div class="cert-content">
-            <h3 class="cert-title">Desinstalar Aplicación</h3>
-
-            <div class="cert-inner-card">
-
-                <p class="cert-msg">
-                    ¿Estás seguro de que deseas eliminar esta aplicación permanentemente?
-                </p>
-
-                <div class="cert-divider-dashed"></div>
-
-
+            <div class="app-modal-details" *ngIf="appToDelete">
+                <div class="app-detail-row">
+                    <span class="app-detail-label"><i class="fas fa-cube"></i> Aplicación</span>
+                    <strong class="app-detail-value">{{ appToDelete.name }}</strong>
+                </div>
+                <div class="app-detail-row">
+                    <span class="app-detail-label"><i class="fas fa-fingerprint"></i> ID</span>
+                    <code class="app-detail-code">{{ appToDelete.app_id }}</code>
+                </div>
             </div>
 
-            <div class="cert-footer-info">
-                <i class="fas fa-info-circle"></i>
-                <p>Esta acción eliminará permanentemente la configuración de la aplicación de la base de datos local.
-                </p>
+            <div class="app-modal-actions">
+                <button type="button" class="btn-app-danger" (click)="confirmDelete()">
+                    <i class="fas fa-trash-alt"></i> Eliminar
+                </button>
+                <button type="button" class="btn-app-neutral" (click)="cancelDelete()">
+                    Cancelar
+                </button>
             </div>
-        </div>
-
-        <div class="cert-actions">
-            <button class="btn-cert danger" (click)="confirmDelete()">Eliminar</button>
-            <button class="btn-cert outline" (click)="cancelDelete()">Cancelar</button>
         </div>
     </div>
 </div>
 
-<!-- Success Modal (High-Fidelity Match) -->
-<div class="modal-overlay" *ngIf="showSuccessModal">
-    <div class="modal-card certificate-modal-card fade-in-up" style="margin: 0px; padding: 0px;">
-        <div class="cert-header success">
-            <div class="cert-icon-circle" style="color: #10b981;">
-                <i class="fas fa-check-double"></i>
+<!-- Success Modal (Estilo Guardar Registros Animado) -->
+<div class="app-modal-overlay" *ngIf="showSuccessModal" (click)="closeSuccessModal()">
+    <div class="app-modal-card" (click)="$event.stopPropagation()">
+        <div class="app-avatar-badge tone-success">
+            <span class="app-avatar-ring"></span>
+            <i class="fas fa-check-double"></i>
+        </div>
+        <div class="app-modal-body">
+            <h3 class="app-modal-title">Proceso Completado</h3>
+            <p class="app-modal-subtitle">{{ successMessage }}</p>
+
+            <div class="app-modal-details">
+                <div class="app-detail-row">
+                    <span class="app-detail-label"><i class="fas fa-cube"></i> Aplicación</span>
+                    <strong class="app-detail-value">{{ currentApp.name || 'Aplicación' }}</strong>
+                </div>
+                <div class="app-detail-row">
+                    <span class="app-detail-label"><i class="fas fa-fingerprint"></i> ID</span>
+                    <code class="app-detail-code">{{ currentApp.app_id || 'N/A' }}</code>
+                </div>
+                <div class="app-detail-row">
+                    <span class="app-detail-label"><i class="fas fa-signal"></i> Estado</span>
+                    <strong class="app-detail-value text-emerald">Sincronizado</strong>
+                </div>
             </div>
 
-        </div>
-
-        <div class="cert-content">
-            <h3 class="cert-title">Proceso Completado</h3>
-            <p class="cert-subtitle">Estado: <strong>Sincronizado</strong></p>
-
-            <div class="cert-inner-card">
-
-                <p class="cert-msg">{{ successMessage }}</p>
-
-                <div class="cert-divider-dashed"></div>
-
-
+            <div class="app-modal-actions">
+                <button type="button" class="btn-app-primary" (click)="closeSuccessModal()">
+                    Entendido, volver
+                </button>
             </div>
-        </div>
-
-        <div class="cert-actions">
-            <button class="btn-cert" (click)="closeSuccessModal()">Entendido, volver</button>
         </div>
     </div>
 </div>

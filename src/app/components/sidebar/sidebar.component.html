@@ -45,7 +45,7 @@
             <i class="fas fa-lock nav-lock-icon" *ngIf="!hasJwt"></i>
         </div>
         <div class="nav-item nav-item-protected"
-            *ngIf="hasJwt"
+            *ngIf="hasJwt && canAccessProjects"
             [class.active]="(activeTab$ | async) === 'proyectos'"
             [class.nav-locked]="!canAccessProjects"
             (click)="setActive('proyectos')"

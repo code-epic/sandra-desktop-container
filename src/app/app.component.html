@@ -808,6 +808,50 @@
       </div>
   </div>
 
+  <!-- MODAL RUTA INACTIVA (ESTILO GUARDAR REGISTROS ANIMADO) -->
+  <div class="route-modal-overlay" *ngIf="inactiveRouteModal.show" (click)="closeInactiveRouteModal()">
+    <div class="route-modal-card" (click)="$event.stopPropagation()">
+      <div class="route-avatar-badge">
+        <span class="route-avatar-ring"></span>
+        <i class="fas fa-unlink"></i>
+      </div>
+      <div class="route-modal-body">
+        <h3 class="route-modal-title">Ruta de Aplicación Inactiva</h3>
+        <p class="route-modal-subtitle">
+          El servicio configurado no está respondiendo en este momento. Verifica que esté activo antes de abrirlo.
+        </p>
+
+        <div class="route-details-box">
+          <div class="route-detail-row">
+            <span class="route-detail-label"><i class="fas fa-cube"></i> Aplicación</span>
+            <strong class="route-detail-value">{{ inactiveRouteModal.name }}</strong>
+          </div>
+          <div class="route-detail-row">
+            <span class="route-detail-label"><i class="fas fa-fingerprint"></i> ID</span>
+            <code class="route-detail-code">{{ inactiveRouteModal.appId }}</code>
+          </div>
+          <div class="route-detail-row">
+            <span class="route-detail-label"><i class="fas fa-align-left"></i> Descripción</span>
+            <span class="route-detail-value">{{ inactiveRouteModal.description }}</span>
+          </div>
+          <div class="route-detail-row route-detail-url-row">
+            <span class="route-detail-label"><i class="fas fa-link"></i> Ruta</span>
+            <code class="route-detail-url">{{ inactiveRouteModal.route }}</code>
+          </div>
+        </div>
+
+        <div class="route-modal-actions">
+          <button type="button" class="btn-route-retry" (click)="retryInactiveRouteApp()">
+            <i class="fas fa-redo-alt"></i> Reintentar
+          </button>
+          <button type="button" class="btn-route-close" (click)="closeInactiveRouteModal()">
+            Entendido
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- PREMIUM DOCUMENT LOADING OVERLAY (GLOBAL) -->
   <div class="doc-loading-overlay fade-in" *ngIf="isViewerLoading">
     <div class="loader-content">

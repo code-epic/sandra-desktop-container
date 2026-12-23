@@ -109,6 +109,12 @@
                         </div>
                     </div>
 
+                    <!-- Active Liveness Challenge Pill -->
+                    <div class="liveness-challenge-pill" [class.passed]="livenessPassed">
+                        <i class="fas" [ngClass]="livenessPassed ? 'fa-shield-check' : (livenessChallenge === 'blink' ? 'fa-eye' : (livenessChallenge === 'turn_left' ? 'fa-arrow-left' : 'fa-arrow-right'))"></i>
+                        <span>{{ livenessPassed ? 'Vida activa verificada' : livenessPrompt }}</span>
+                    </div>
+
                     <!-- Actions -->
                     <div class="modal-actions-spread mt-20" style="padding: 0 40px;">
                         <button type="button" class="btn-modal-cancel" (click)="toggleFaceIdMode(false)"

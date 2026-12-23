@@ -253,3 +253,42 @@ pub async fn verify_app_installed(
 
     Ok(path.exists())
 }
+
+#[tauri::command]
+pub async fn check_app_url_reachable(url: String) -> Result<serde_json::Value, String> {
+    let trimmed = url.trim().to_string();
+    if trimmed.is_empty() {
+        return Ok(serde_json::json!({
+            "reachable": false,
+            "error": "URL vacía"
+        }));
+    }
+
+    let client = reqwest::Client::builder()
+        .danger_accept_invalid_certs(true)
+        .timeout(std::time::Duration::from_secs(3))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    match client.get(&trimmed).send().await {
+        Ok(resp) => {
+            let status = resp.status().as_u16();
+            if status == 502 || status == 503 || status == 504 {
+                Ok(serde_json::json!({
+                    "reachable": false,
+                    "status": status,
+                    "error": format!("Servicio no disponible (HTTP {})", status)
+                }))
+            } else {
+                Ok(serde_json::json!({
+                    "reachable": true,
+                    "status": status
+                }))
+            }
+        }
+        Err(err) => Ok(serde_json::json!({
+            "reachable": false,
+            "error": err.to_string()
+        })),
+    }
+}

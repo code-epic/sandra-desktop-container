@@ -1,17 +1,58 @@
 use futures_util::{SinkExt, StreamExt};
 use native_tls::TlsConnector;
-use serde::Serialize;
+use reqwest::Client;
+use rusqlite::OptionalExtension;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::process::Command;
-use tauri::{AppHandle, Emitter};
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager};
 use urlencoding::encode;
 
-use tokio_tungstenite::{connect_async_tls_with_config, tungstenite::protocol::Message, Connector};
+use tokio_tungstenite::{
+    connect_async_tls_with_config,
+    tungstenite::{client::IntoClientRequest, protocol::Message},
+    Connector,
+};
 
 use crate::commands::monitor::collect_system_stats;
 use crate::crypto::encrypt_string;
 use crate::storage::DbState;
-use tauri::Manager;
+
+#[derive(Clone, Debug)]
+pub struct WsConnectionConfig {
+    pub api_host: String,
+    pub api_port: u16,
+    pub wss_host: Option<String>,
+    pub wss_port: Option<u16>,
+    pub connection_id: Option<i64>,
+    pub client_id: String,
+    pub secret_hash: String,
+    pub initial_jwt: String,
+    pub machine_name: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct WsTicketResponse {
+    ticket: String,
+    #[serde(default)]
+    #[allow(dead_code)]
+    expires_in: Option<i64>,
+    #[serde(rename = "userId", default)]
+    user_id: Option<String>,
+    #[serde(rename = "userName", default)]
+    user_name: Option<String>,
+    #[serde(default)]
+    login: Option<String>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    nombre: Option<String>,
+}
+
+enum TicketError {
+    Unauthorized(String),
+    Transient(String),
+}
 
 #[derive(Serialize)]
 struct ClientMessage {
@@ -23,27 +64,249 @@ struct ClientMessage {
     message: String,
 }
 
-// Modified signature to take AppHandle for emitting events
-pub async fn start_remote_listener(
-    ws_url: String,
-    app_handle: AppHandle,
-    connection_id: Option<i64>,
-    client_id: String,
-    secret_hash: String,
-) {
+/// Normaliza un host eliminando esquemas (`http://`, `https://`, `ws://`, `wss://`) y rutas residuales.
+/// Retorna `(esquema_explícito, host_limpio, puerto_embebido)`.
+fn parse_host_and_scheme(raw: &str) -> (Option<&'static str>, String, Option<u16>) {
+    let trimmed = raw.trim();
+    let lower = trimmed.to_ascii_lowercase();
+
+    let (scheme, without_scheme) = if lower.starts_with("wss://") {
+        (Some("wss"), &trimmed[6..])
+    } else if lower.starts_with("ws://") {
+        (Some("ws"), &trimmed[5..])
+    } else if lower.starts_with("https://") {
+        (Some("wss"), &trimmed[8..])
+    } else if lower.starts_with("http://") {
+        (Some("ws"), &trimmed[7..])
+    } else {
+        (None, trimmed)
+    };
+
+    let host_port = without_scheme.split('/').next().unwrap_or("").trim();
+
+    // Soportar host:puerto si no es IPv6 entre corchetes
+    if !host_port.starts_with('[') {
+        if let Some((h, p_str)) = host_port.rsplit_once(':') {
+            if !h.contains(':') {
+                if let Ok(p) = p_str.parse::<u16>() {
+                    return (scheme, h.to_string(), Some(p));
+                }
+            }
+        }
+    }
+
+    (scheme, host_port.to_string(), None)
+}
+
+fn format_authority(scheme: &str, host: &str, port: u16) -> String {
+    let is_default_port =
+        ((scheme == "https" || scheme == "wss") && port == 443)
+            || ((scheme == "http" || scheme == "ws") && port == 80);
+    if is_default_port {
+        format!("{}://{}", scheme, host)
+    } else {
+        format!("{}://{}:{}", scheme, host, port)
+    }
+}
+
+/// Lee el JWT más reciente desde SQLite para soportar renovación transparente en reconexiones.
+fn resolve_current_jwt(app_handle: &AppHandle, config: &WsConnectionConfig) -> Option<String> {
+    if let Some(state) = app_handle.try_state::<DbState>() {
+        if let Ok(conn) = state.0.lock() {
+            let db_jwt: Option<String> = if let Some(cid) = config.connection_id {
+                conn.query_row(
+                    "SELECT jwt FROM connections WHERE id = ?1",
+                    [cid],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .optional()
+                .ok()
+                .flatten()
+                .flatten()
+            } else {
+                conn.query_row(
+                    "SELECT jwt FROM connections WHERE ip_address = ?1 AND port = ?2 ORDER BY id DESC LIMIT 1",
+                    rusqlite::params![config.api_host, config.api_port],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .optional()
+                .ok()
+                .flatten()
+                .flatten()
+            };
+
+            if let Some(j) = db_jwt.map(|s| s.trim().to_string()).filter(|s| s.len() > 20 && s.contains('.')) {
+                return Some(j);
+            }
+        }
+    }
+
+    let fallback = config.initial_jwt.trim();
+    if fallback.len() > 20 && fallback.contains('.') {
+        Some(fallback.to_string())
+    } else {
+        None
+    }
+}
+
+/// Solicita un ticket efímero de un solo uso (TTL 30s) en `POST v1/api/sandra_ws/ticket?userId=...` protegido con JWT.
+async fn request_ephemeral_ws_ticket(
+    http_client: &Client,
+    config: &WsConnectionConfig,
+    jwt: &str,
+) -> Result<WsTicketResponse, TicketError> {
+    let (explicit_ws_scheme, clean_api_host, embedded_port) = parse_host_and_scheme(&config.api_host);
+    let api_port = embedded_port.unwrap_or(config.api_port);
+
+    let mut schemes_to_try: Vec<&str> = Vec::new();
+    match explicit_ws_scheme {
+        Some("ws") => schemes_to_try.push("http"),
+        Some("wss") => schemes_to_try.push("https"),
+        _ => {
+            if api_port == 80 {
+                schemes_to_try.push("http");
+                schemes_to_try.push("https");
+            } else {
+                schemes_to_try.push("https");
+                if api_port != 443 && api_port != 8443 {
+                    schemes_to_try.push("http");
+                }
+            }
+        }
+    }
+
+    let encoded_uid = encode(&config.client_id);
+    let mut last_err = String::from("No se pudo conectar al endpoint de tickets WS");
+
+    for http_scheme in schemes_to_try {
+        let base = format_authority(http_scheme, &clean_api_host, api_port);
+        let ticket_url = format!("{}/v1/api/sandra_ws/ticket?userId={}", base, encoded_uid);
+
+        let headers = crate::commands::api::get_auth_headers(&config.secret_hash, Some(jwt.to_string()))
+            .map_err(TicketError::Transient)?;
+
+        match http_client
+            .post(&ticket_url)
+            .headers(headers)
+            .json(&serde_json::json!({}))
+            .send()
+            .await
+        {
+            Ok(resp) => {
+                let status = resp.status();
+                let body_text = resp.text().await.unwrap_or_default();
+
+                if status.as_u16() == 401 || status.as_u16() == 403 {
+                    return Err(TicketError::Unauthorized(format!(
+                        "JWT rechazado por sandra_ws/ticket ({}): {}",
+                        status.as_u16(),
+                        body_text
+                    )));
+                }
+
+                if !status.is_success() {
+                    return Err(TicketError::Transient(format!(
+                        "Error HTTP {} solicitando ticket WS: {}",
+                        status.as_u16(),
+                        body_text
+                    )));
+                }
+
+                let parsed: WsTicketResponse = serde_json::from_str(&body_text).map_err(|e| {
+                    TicketError::Transient(format!("Respuesta JSON inválida en sandra_ws/ticket: {}", e))
+                })?;
+
+                if parsed.ticket.trim().is_empty() {
+                    return Err(TicketError::Transient(
+                        "El servidor devolvió un ticket WebSocket vacío".to_string(),
+                    ));
+                }
+
+                return Ok(parsed);
+            }
+            Err(net_err) => {
+                last_err = format!("Fallo de red solicitando ticket en {}: {}", ticket_url, net_err);
+            }
+        }
+    }
+
+    Err(TicketError::Transient(last_err))
+}
+
+/// Construye la lista priorizada de destinos `(scheme, host, port)` para WS / WSS.
+/// Soporta tanto puerto dedicado (`:8443`) como router principal (`:443` / `api_port`) y esquemas `ws` / `wss`.
+fn build_ws_candidates(config: &WsConnectionConfig) -> Vec<(&'static str, String, u16)> {
+    let raw_ws_host = config
+        .wss_host
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&config.api_host);
+
+    let (explicit_scheme, clean_host, embedded_port) = parse_host_and_scheme(raw_ws_host);
+    let (_, _, embedded_api_port) = parse_host_and_scheme(&config.api_host);
+    let effective_api_port = embedded_api_port.unwrap_or(config.api_port);
+
+    let mut ports: Vec<u16> = Vec::new();
+    if let Some(wp) = config.wss_port.or(embedded_port).filter(|&p| p > 0) {
+        ports.push(wp);
+        if effective_api_port > 0 && effective_api_port != wp {
+            ports.push(effective_api_port);
+        }
+    } else {
+        if effective_api_port > 0 {
+            ports.push(effective_api_port);
+        }
+        if effective_api_port != 8443 {
+            ports.push(8443);
+        }
+    }
+
+    let mut candidates: Vec<(&'static str, String, u16)> = Vec::new();
+    for p in ports {
+        match explicit_scheme {
+            Some(sc) => candidates.push((sc, clean_host.clone(), p)),
+            None => {
+                if p == 80 {
+                    candidates.push(("ws", clean_host.clone(), p));
+                } else {
+                    candidates.push(("wss", clean_host.clone(), p));
+                    if p != 443 && p != 8443 {
+                        candidates.push(("ws", clean_host.clone(), p));
+                    }
+                }
+            }
+        }
+    }
+
+    candidates
+}
+
+pub async fn start_remote_listener(config: WsConnectionConfig, app_handle: AppHandle) {
     let mut tls_builder = TlsConnector::builder();
     tls_builder.danger_accept_invalid_certs(true);
     tls_builder.min_protocol_version(Some(native_tls::Protocol::Tlsv12));
 
     let connector = Connector::NativeTls(tls_builder.build().unwrap());
-    let mut attempt_count = 0;
-    let mut delay = 1;
+    let http_client = Client::builder()
+        .danger_accept_invalid_certs(true)
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap_or_else(|_| Client::new());
 
-    // Emit initial status
+    let mut attempt_count: u32 = 0;
+    let mut delay: u64 = 1;
+
     update_ws_status(&app_handle, "connecting");
 
     loop {
-        // 1. Recolectar contexto del dispositivo para el Handshake Seguro
+        // 1. Verificar que exista un JWT vigente antes de solicitar el ticket efímero
+        let Some(current_jwt) = resolve_current_jwt(&app_handle, &config) else {
+            println!("🔐 [WS] Sin JWT disponible para emitir ticket. Pausando listener en awaiting_auth.");
+            update_ws_status(&app_handle, "awaiting_auth");
+            break;
+        };
+
+        // 2. Recolectar contexto cifrado del dispositivo para el Handshake Seguro
         let machine_name = if let Some(state) = app_handle.try_state::<DbState>() {
             let conn = state.0.lock().unwrap();
             conn.query_row(
@@ -51,9 +314,9 @@ pub async fn start_remote_listener(
                 [],
                 |row| row.get::<_, String>(0),
             )
-            .unwrap_or_else(|_| "SDC-Node".to_string())
+            .unwrap_or_else(|_| config.machine_name.clone())
         } else {
-            "SDC-Node".to_string()
+            config.machine_name.clone()
         };
 
         let stats = collect_system_stats();
@@ -62,125 +325,192 @@ pub async fn start_remote_listener(
             "os_info": stats.os_info,
             "mac_address": stats.mac_address,
             "network": stats.local_ip,
-            "hash": secret_hash,
+            "hash": config.secret_hash,
             "timestamp": chrono::Utc::now().to_rfc3339()
         });
 
-        // 2. Cifrar el contexto usando el nuevo Sha256Service
-        // Se usa secret_hash como clave de cifrado
         let encrypted_context =
-            crate::sha256::Sha256Service::encrypt_device_context(&context, &secret_hash)
+            crate::sha256::Sha256Service::encrypt_device_context(&context, &config.secret_hash)
                 .unwrap_or_else(|_| "ENCRYPTION_ERROR".to_string());
-
-        // 3. Preparar URL con initialMessage cifrado
-        let mut final_url = ws_url.clone();
         let encoded_msg = encode(&encrypted_context);
-
-        if final_url.contains('?') {
-            final_url = format!(
-                "{}&initialMessage={}&hash={}",
-                final_url, encoded_msg, secret_hash
-            );
-        } else {
-            final_url = format!(
-                "{}?initialMessage={}&hash={}",
-                final_url, encoded_msg, secret_hash
-            );
-        }
 
         attempt_count += 1;
         println!(
-            "Intentando conectar a Sandra Server (Attempt {})...",
+            "🎫 [WS] Solicitando ticket efímero para Sandra Server (Intento {})...",
             attempt_count
         );
 
-        match connect_async_tls_with_config(&final_url, None, false, Some(connector.clone())).await
-        {
-            Ok((mut ws_stream, _)) => {
-                println!("Conectado exitosamente");
-                update_ws_status(&app_handle, "connected");
-                attempt_count = 0; // Reset on success
-                delay = 1; // Restaurar el backoff rápido al conectar exitosamente
+        // 3. Solicitar ticket efímero de un solo uso (TTL 30s)
+        let mut ticket_data = match request_ephemeral_ws_ticket(&http_client, &config, &current_jwt).await {
+            Ok(t) => t,
+            Err(TicketError::Unauthorized(reason)) => {
+                eprintln!("🚫 [WS] Autorización JWT expirada o inválida: {}", reason);
+                clear_db_jwt(&app_handle, config.connection_id);
+                set_db_disconnected(&app_handle, config.connection_id);
+                update_ws_status(&app_handle, "auth_expired");
+                break;
+            }
+            Err(TicketError::Transient(err_msg)) => {
+                eprintln!("⚠️ [WS] No se pudo obtener ticket efímero: {}", err_msg);
+                update_ws_status(&app_handle, "connecting");
+                delay = std::cmp::min(delay * 2, 30);
+                tokio::time::sleep(Duration::from_secs(delay)).await;
+                continue;
+            }
+        };
 
-                // Recolectar estadísticas y cifrarlas para el primer mensaje
-                let stats = collect_system_stats();
+        // 4. Probar conexión WS / WSS con el ticket efímero emitido
+        let candidates = build_ws_candidates(&config);
+        let mut connected_stream = None;
 
-                if let Ok(json_stats) = serde_json::to_string(&stats) {
-                    match encrypt_string(&json_stats, &secret_hash) {
-                        Ok(encrypted_data) => {
-                            let initial_payload = ClientMessage {
-                                id: client_id.clone(),
-                                name: "SDC-User".to_string(), // Si quieres dynamic name, pasalo tambien
-                                message: encrypted_data,
-                            };
-
-                            if let Ok(json_str) = serde_json::to_string(&initial_payload) {
-                                if let Err(e) = ws_stream.send(Message::Text(json_str.into())).await
-                                {
-                                    eprintln!("Error enviando mensaje inicial cifrado: {}", e);
-                                } else {
-                                    println!("Mensaje inicial cifrado enviado a Go");
-                                }
-                            }
-                        }
-                        Err(e) => eprintln!("Error cifrando payload inicial: {}", e),
+        for (idx, (ws_scheme, ws_host, ws_port)) in candidates.iter().enumerate() {
+            if idx > 0 {
+                // El ticket es de un solo uso: emitir uno fresco antes de probar el puerto/esquema alternativo
+                match request_ephemeral_ws_ticket(&http_client, &config, &current_jwt).await {
+                    Ok(fresh) => ticket_data = fresh,
+                    Err(TicketError::Unauthorized(reason)) => {
+                        eprintln!("🚫 [WS] JWT rechazado en reintento de ticket: {}", reason);
+                        clear_db_jwt(&app_handle, config.connection_id);
+                        set_db_disconnected(&app_handle, config.connection_id);
+                        update_ws_status(&app_handle, "auth_expired");
+                        return;
                     }
-                }
-
-                let mut heartbeat_interval =
-                    tokio::time::interval(tokio::time::Duration::from_secs(30));
-
-                loop {
-                    tokio::select! {
-                        msg = ws_stream.next() => {
-                            match msg {
-                                Some(Ok(Message::Text(text))) => {
-                                    if let Some(response) = process_command(&text, &app_handle, connection_id) {
-                                        if let Err(e) = ws_stream.send(Message::Text(response.into())).await {
-                                            eprintln!("Error enviando respuesta de comando WS: {}", e);
-                                        }
-                                    }
-                                }
-                                Some(Ok(Message::Pong(_))) => {
-                                    // El servidor Go respondió al Latido
-                                }
-                                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => {
-                                    println!("Conexión perdida o cerrada remotamente (Zombie detectado).");
-                                    update_ws_status(&app_handle, "disconnected");
-                                    set_db_disconnected(&app_handle, connection_id);
-                                    break;
-                                }
-                                _ => {}
-                            }
-                        }
-                        _ = heartbeat_interval.tick() => {
-                            if let Err(e) = ws_stream.send(Message::Ping(vec![].into())).await {
-                                eprintln!("Fallo al enviar Ping (Heartbeat Zombie): {}", e);
-                                update_ws_status(&app_handle, "error");
-                                set_db_disconnected(&app_handle, connection_id);
-                                break;
-                            }
-                        }
-                    }
+                    Err(TicketError::Transient(_)) => break,
                 }
             }
-            Err(e) => {
-                eprintln!("Error de handshake: {}", e);
-                update_ws_status(&app_handle, "error");
-                // Important: If handshake fails, mark as disconnected in DB so UI updates
-                set_db_disconnected(&app_handle, connection_id);
 
-                let sleep_time = std::cmp::min(delay * 2, 60);
-                delay = sleep_time;
+            let resolved_uid = ticket_data
+                .user_id
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(&config.client_id);
+            let resolved_uname = ticket_data
+                .user_name
+                .as_deref()
+                .or(ticket_data.login.as_deref())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(&machine_name);
 
-                if attempt_count >= 3 {
-                    println!(
-                        "Demasiados intentos fallidos. Aplicando backoff de {}s.",
-                        delay
+            let base_ws = format_authority(ws_scheme, ws_host, *ws_port);
+            let final_url = format!(
+                "{}/sandra_ws?ticket={}&userId={}&userName={}&initialMessage={}&hash={}",
+                base_ws,
+                encode(ticket_data.ticket.trim()),
+                encode(resolved_uid),
+                encode(resolved_uname),
+                encoded_msg,
+                encode(&config.secret_hash)
+            );
+
+            println!(
+                "🔌 [WS] Enlazando {}://{}:{}/sandra_ws con ticket efímero...",
+                ws_scheme, ws_host, ws_port
+            );
+
+            let mut request = match final_url.as_str().into_client_request() {
+                Ok(req) => req,
+                Err(e) => {
+                    eprintln!("Error construyendo request WS {}: {}", base_ws, e);
+                    continue;
+                }
+            };
+
+            if let Ok(hv) = ticket_data.ticket.trim().parse() {
+                request.headers_mut().insert("X-WS-Ticket", hv);
+            }
+
+            let tls_conn = if *ws_scheme == "wss" {
+                Some(connector.clone())
+            } else {
+                None
+            };
+
+            match connect_async_tls_with_config(request, None, false, tls_conn).await {
+                Ok((ws_stream, _)) => {
+                    connected_stream = Some((ws_stream, resolved_uname.to_string()));
+                    break;
+                }
+                Err(e) => {
+                    eprintln!(
+                        "⚠️ [WS] Falló handshake en {}://{}:{}/sandra_ws: {}",
+                        ws_scheme, ws_host, ws_port, e
                     );
                 }
-                tokio::time::sleep(tokio::time::Duration::from_secs(delay as u64)).await;
             }
+        }
+
+        if let Some((mut ws_stream, resolved_uname)) = connected_stream {
+            println!("✅ [WS] Conectado exitosamente con ticket efímero");
+            set_db_connected(&app_handle, config.connection_id);
+            update_ws_status(&app_handle, "connected");
+            attempt_count = 0;
+            delay = 1;
+
+            // Enviar telemetría inicial cifrada
+            let stats = collect_system_stats();
+            if let Ok(json_stats) = serde_json::to_string(&stats) {
+                match encrypt_string(&json_stats, &config.secret_hash) {
+                    Ok(encrypted_data) => {
+                        let initial_payload = ClientMessage {
+                            id: config.client_id.clone(),
+                            name: resolved_uname,
+                            message: encrypted_data,
+                        };
+
+                        if let Ok(json_str) = serde_json::to_string(&initial_payload) {
+                            if let Err(e) = ws_stream.send(Message::Text(json_str.into())).await {
+                                eprintln!("Error enviando mensaje inicial cifrado: {}", e);
+                            }
+                        }
+                    }
+                    Err(e) => eprintln!("Error cifrando payload inicial: {}", e),
+                }
+            }
+
+            let mut heartbeat_interval = tokio::time::interval(Duration::from_secs(30));
+
+            loop {
+                tokio::select! {
+                    msg = ws_stream.next() => {
+                        match msg {
+                            Some(Ok(Message::Text(text))) => {
+                                if let Some(response) = process_command(&text, &app_handle, config.connection_id) {
+                                    if let Err(e) = ws_stream.send(Message::Text(response.into())).await {
+                                        eprintln!("Error enviando respuesta de comando WS: {}", e);
+                                    }
+                                }
+                            }
+                            Some(Ok(Message::Pong(_))) => {}
+                            Some(Ok(Message::Close(_))) | Some(Err(_)) | None => {
+                                println!("🔄 [WS] Conexión cerrada remotamente. Reconectando con nuevo ticket...");
+                                update_ws_status(&app_handle, "connecting");
+                                break;
+                            }
+                            _ => {}
+                        }
+                    }
+                    _ = heartbeat_interval.tick() => {
+                        if let Err(e) = ws_stream.send(Message::Ping(vec![].into())).await {
+                            eprintln!("Fallo al enviar Ping (Heartbeat Zombie): {}", e);
+                            update_ws_status(&app_handle, "connecting");
+                            break;
+                        }
+                    }
+                }
+            }
+
+            // Breve pausa antes de solicitar un nuevo ticket y reconectar
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        } else {
+            update_ws_status(&app_handle, "connecting");
+            delay = std::cmp::min(delay * 2, 30);
+            if attempt_count >= 3 {
+                println!(
+                    "⏳ [WS] Reintentando enlace WS con nuevo ticket en {}s...",
+                    delay
+                );
+            }
+            tokio::time::sleep(Duration::from_secs(delay)).await;
         }
     }
 }
@@ -191,6 +521,30 @@ fn update_ws_status(app_handle: &AppHandle, status: &str) {
         *ws_state = status.to_string();
     }
     let _ = app_handle.emit("connection-status", status);
+}
+
+fn set_db_connected(app_handle: &AppHandle, connection_id: Option<i64>) {
+    let Some(id) = connection_id else { return };
+    if let Some(state) = app_handle.try_state::<DbState>() {
+        if let Ok(conn) = state.0.lock() {
+            let _ = conn.execute(
+                "UPDATE connections SET is_connected = 1 WHERE id = ?1",
+                [id],
+            );
+        }
+    }
+}
+
+fn clear_db_jwt(app_handle: &AppHandle, connection_id: Option<i64>) {
+    let Some(id) = connection_id else { return };
+    if let Some(state) = app_handle.try_state::<DbState>() {
+        if let Ok(conn) = state.0.lock() {
+            let _ = conn.execute(
+                "UPDATE connections SET jwt = NULL WHERE id = ?1",
+                [id],
+            );
+        }
+    }
 }
 
 fn set_db_disconnected(app_handle: &AppHandle, connection_id: Option<i64>) {
@@ -219,11 +573,13 @@ fn process_command(text: &str, app_handle: &AppHandle, connection_id: Option<i64
     // println!("[WS] Mensaje CRUDO recibido: {}", text);
 
     if let Ok(json) = serde_json::from_str::<Value>(text) {
-        let msg_type = json["type"].as_str().unwrap_or("unknown");
-        // println!("[WS] Tipo de mensaje detectado: {}", msg_type);
+        let msg_type = json["type"]
+            .as_str()
+            .or_else(|| json["Type"].as_str())
+            .unwrap_or("unknown");
 
         match msg_type {
-            "notification" => { handle_notification_msg(app_handle, &json); None }
+            "notification" | "campaign_mass" => { handle_notification_msg(app_handle, &json); None }
             "access" => { handle_access_msg(app_handle, &json, connection_id); None }
             "chat" => { handle_chat_msg(app_handle, &json); None }
             "operation" => handle_operation_msg(app_handle, &json),
@@ -240,7 +596,6 @@ fn process_command(text: &str, app_handle: &AppHandle, connection_id: Option<i64
             _ => { handle_legacy_msg(app_handle, &json); None }
         }
     } else {
-        // println!("[WS] Falló el parseo de JSON: {}", text);
         None
     }
 }
@@ -248,17 +603,43 @@ fn process_command(text: &str, app_handle: &AppHandle, connection_id: Option<i64
 // --- Specialized Handlers ---
 
 fn handle_notification_msg(app_handle: &AppHandle, json: &Value) {
-    // println!("[WS] Procesando Notificación Nativa...");
-    let title = json["title"]
-        .as_str()
-        .or(json["from"].as_str())
+    let msg_field = json.get("message").or_else(|| json.get("Message"));
+
+    let nested_title = msg_field
+        .and_then(|m| m.get("title"))
+        .and_then(|t| t.as_str())
+        .filter(|s| !s.trim().is_empty());
+
+    let title = nested_title
+        .or_else(|| json["title"].as_str().filter(|s| !s.trim().is_empty()))
+        .or_else(|| json["from"].as_str().filter(|s| !s.trim().is_empty()))
+        .or_else(|| json["From"].as_str().filter(|s| !s.trim().is_empty()))
         .unwrap_or("Sandra Alert");
-    let body = json["message"].as_str().unwrap_or("Nuevo evento detectado");
+
+    let body_owned: String;
+    let body: &str = if let Some(s) = msg_field.and_then(|m| m.as_str()) {
+        s
+    } else if let Some(b) = msg_field.and_then(|m| m.get("body")) {
+        if let Some(bs) = b.as_str() {
+            bs
+        } else {
+            body_owned = b.to_string();
+            &body_owned
+        }
+    } else {
+        "Nuevo evento detectado"
+    };
 
     show_native_notification(app_handle, title, body);
-    // println!("[WS] Notificación enviada al sistema operativo.");
 
-    let _ = app_handle.emit("system-notification", json);
+    let normalized = serde_json::json!({
+        "id": json.get("id").or_else(|| json.get("ID")).cloned().unwrap_or(Value::Null),
+        "title": title,
+        "message": body,
+        "from": json.get("from").or_else(|| json.get("From")).cloned().unwrap_or(Value::Null),
+        "raw": json,
+    });
+    let _ = app_handle.emit("system-notification", &normalized);
 }
 
 fn handle_access_msg(app_handle: &AppHandle, json: &Value, connection_id: Option<i64>) {

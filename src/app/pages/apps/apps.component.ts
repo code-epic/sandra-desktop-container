@@ -1,11 +1,13 @@
 import { Component, OnInit } from "@angular/core";
 import { CommonModule } from "@angular/common";
 import { FormsModule } from "@angular/forms";
+import { invoke } from "@tauri-apps/api/core";
 import {
   DesktopAppsService,
   DesktopApp,
 } from "../../core/services/desktop-apps.service";
 import { ModalService } from "../../core/services/modal.service";
+import { AudioService } from "../../core/services/audio.service";
 
 @Component({
   selector: "app-desktop-apps",
@@ -22,10 +24,14 @@ export class AppsComponent implements OnInit {
 
   currentApp: DesktopApp = this.getEmptyApp();
   activeTab: 'general' | 'modes' = 'general';
+  appUrlStatus: Record<string, 'checking' | 'online' | 'offline'> = {};
+  isScanningApps = false;
+  formUrlStatus: 'idle' | 'checking' | 'online' | 'offline' = 'idle';
 
   constructor(
     private appsService: DesktopAppsService,
-    private modalService: ModalService
+    private modalService: ModalService,
+    private audioService: AudioService
   ) { }
 
   ngOnInit() {
@@ -35,8 +41,62 @@ export class AppsComponent implements OnInit {
   async loadApps() {
     try {
       this.apps = await this.appsService.getAllApps();
+      void this.scanAppsStatus(false);
     } catch (e) {
       console.error("Error loading apps:", e);
+    }
+  }
+
+  isWebUrl(url?: string): boolean {
+    const trimmed = (url || "").trim().toLowerCase();
+    return trimmed.startsWith("http://") || trimmed.startsWith("https://");
+  }
+
+  async scanAppsStatus(manual = false) {
+    const webApps = this.apps.filter((a) => this.isWebUrl(a.external_url));
+    if (this.isScanningApps || webApps.length === 0) return;
+    this.isScanningApps = true;
+
+    for (const app of webApps) {
+      this.appUrlStatus[app.app_id] = "checking";
+    }
+
+    await Promise.all(
+      webApps.map(async (app) => {
+        try {
+          const res: any = await invoke("check_app_url_reachable", {
+            url: (app.external_url || "").trim(),
+          });
+          this.appUrlStatus[app.app_id] = res?.reachable ? "online" : "offline";
+        } catch {
+          this.appUrlStatus[app.app_id] = "offline";
+        }
+      }),
+    );
+
+    this.isScanningApps = false;
+    if (manual) {
+      const onlineCount = webApps.filter((a) => this.appUrlStatus[a.app_id] === "online").length;
+      this.audioService.playSound(onlineCount > 0 ? "success" : "warning");
+    }
+  }
+
+  async testFormUrl(manual = true) {
+    const url = (this.currentApp.external_url || "").trim();
+    if (!this.isWebUrl(url)) {
+      this.formUrlStatus = "idle";
+      return;
+    }
+    this.formUrlStatus = "checking";
+    try {
+      const res: any = await invoke("check_app_url_reachable", { url });
+      this.formUrlStatus = res?.reachable ? "online" : "offline";
+      if (manual) {
+        this.audioService.playSound(this.formUrlStatus === "online" ? "success" : "warning");
+      }
+    } catch {
+      this.formUrlStatus = "offline";
+      if (manual) this.audioService.playSound("error");
     }
   }
 
@@ -62,6 +122,8 @@ export class AppsComponent implements OnInit {
     this.isEditing = false;
     this.currentApp = this.getEmptyApp();
     this.activeTab = 'general';
+    this.formUrlStatus = 'idle';
+    this.showIconPicker = false;
     this.showModal = true;
   }
 
@@ -69,7 +131,14 @@ export class AppsComponent implements OnInit {
     this.isEditing = true;
     this.currentApp = { ...app }; // Clone
     this.activeTab = 'general';
+    this.showIconPicker = false;
+    this.formUrlStatus = this.isWebUrl(this.currentApp.external_url)
+      ? (this.appUrlStatus[app.app_id] || 'idle')
+      : 'idle';
     this.showModal = true;
+    if (this.isWebUrl(this.currentApp.external_url)) {
+      void this.testFormUrl(false);
+    }
   }
 
   closeModal() {
@@ -173,6 +242,7 @@ export class AppsComponent implements OnInit {
 
       this.closeModal();
       this.showSuccessModal = true;
+      this.audioService.playSound("success");
       // this.loadApps() will be called when success modal is closed
     } catch (e) {
       this.modalService.showGenericModal("Error", "Error al guardar la aplicación: " + e, "error");
@@ -185,6 +255,7 @@ export class AppsComponent implements OnInit {
   initiateDelete(app: DesktopApp) {
     this.appToDelete = app;
     this.showDeleteModal = true;
+    this.audioService.playSound("warning");
   }
 
   cancelDelete() {
@@ -194,6 +265,7 @@ export class AppsComponent implements OnInit {
 
   async confirmDelete() {
     if (this.appToDelete) {
+      this.audioService.playSound("delete");
       try {
         await this.appsService.deleteApp(this.appToDelete.app_id);
         this.loadApps();

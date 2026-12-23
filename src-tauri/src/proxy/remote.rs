@@ -6,6 +6,10 @@ use tauri::http::{Request, Response};
 use tauri::{AppHandle, Manager};
 
 use super::auditor::{emit_network_log, NetworkEventDetails, NetworkEventPayload};
+use super::utils::{
+    apply_sandra_iframe_headers, apply_sandra_upstream_headers,
+    is_blocked_upstream_response_header,
+};
 
 pub fn get_active_connection(app_handle: &AppHandle) -> Option<Connection> {
     let state = app_handle.state::<DbState>();
@@ -129,6 +133,7 @@ pub fn proxy_to_remote(
 
     let target_origin = format!("https://{}:{}", remote_ip, remote_port);
     req_builder = req_builder.header("Origin", &target_origin);
+    req_builder = apply_sandra_upstream_headers(req_builder, &remote_url, app_id_for_audit);
 
     let body_bytes = request.body().clone();
     if !body_bytes.is_empty() {
@@ -175,34 +180,12 @@ pub fn proxy_to_remote(
 
     for (name, value) in headers.iter() {
         let name_str = name.as_str().to_lowercase();
-        if name_str != "x-frame-options"
-            && name_str != "content-security-policy"
-            && name_str != "access-control-allow-origin"
-            && name_str != "access-control-allow-credentials"
-            && name_str != "content-encoding"
-            && name_str != "content-length"
-            && name_str != "transfer-encoding"
-        {
+        if !is_blocked_upstream_response_header(&name_str) {
             response_builder = response_builder.header(name, value);
         }
     }
 
-    Ok(response_builder
-        .header("Access-Control-Allow-Origin", "*")
-        .header("Access-Control-Allow-Credentials", "true")
-        .header(
-            "Access-Control-Allow-Methods",
-            "GET, POST, OPTIONS, PUT, DELETE, PATCH",
-        )
-        .header("Access-Control-Allow-Headers", "*")
-        .header("Access-Control-Expose-Headers", "*")
-        .header("X-Frame-Options", "ALLOWALL")
-        .header("Referrer-Policy", "unsafe-url")
-        .header(
-            "Content-Security-Policy",
-            "default-src * 'unsafe-inline' 'unsafe-eval' data: blob: sandra-app:;",
-        )
-        .body(resp_body)?)
+    Ok(apply_sandra_iframe_headers(response_builder).body(resp_body)?)
 }
 
 pub fn is_app_limitless(app_handle: &AppHandle, app_id: &str) -> bool {

@@ -50,6 +50,17 @@
                 </span>
             </div>
 
+            <div class="stat-chip chip-scan clickable" *ngIf="webAppsCount > 0"
+                (click)="scanAppsAvailability()" title="Escanear disponibilidad de rutas">
+                <span class="chip-icon">
+                    <i class="fas" [class.fa-satellite-dish]="!isScanningApps" [class.fa-sync-alt]="isScanningApps" [class.fa-spin]="isScanningApps"></i>
+                </span>
+                <span class="chip-body">
+                    <span class="chip-label">Rutas Web</span>
+                    <span class="chip-value">{{ onlineWebAppsCount }} / {{ webAppsCount }} activas</span>
+                </span>
+            </div>
+
         </div>
     </div>
 
@@ -59,6 +70,18 @@
         <div class="app-tile" *ngFor="let app of apps"
              [class.is-installed]="app.installed"
              (click)="!app.installed && onInstall.emit(app)">
+
+            <!-- Tag de disponibilidad de URL (Ping) -->
+            <span class="tile-ping-badge"
+                *ngIf="getAppTargetUrl(app).startsWith('http')"
+                [class.ping-online]="urlStatus[getAppKey(app)] === 'online'"
+                [class.ping-offline]="urlStatus[getAppKey(app)] === 'offline'"
+                [class.ping-checking]="urlStatus[getAppKey(app)] === 'checking'"
+                [title]="getAppTargetUrl(app)">
+                <i class="fas fa-circle-notch fa-spin" *ngIf="urlStatus[getAppKey(app)] === 'checking'"></i>
+                <span class="ping-dot" *ngIf="urlStatus[getAppKey(app)] !== 'checking'"></span>
+                <span>{{ urlStatus[getAppKey(app)] === 'online' ? 'Activa' : (urlStatus[getAppKey(app)] === 'checking' ? 'Ping...' : 'Inactiva') }}</span>
+            </span>
 
             <!-- Badges de modo -->
             <span class="tile-badge tile-badge-proxy" *ngIf="app.is_proxy_required && !app.is_external_browser" title="Requiere Proxy">

@@ -4,6 +4,9 @@ use tauri::http::Response;
 use tauri::AppHandle;
 
 use super::auditor::{emit_network_log, NetworkEventDetails, NetworkEventPayload};
+use super::utils::{
+    apply_sandra_iframe_headers, apply_sandra_upstream_headers, is_blocked_upstream_response_header,
+};
 use super::utils::create_response;
 
 // CSRF Sync: Cliente HTTP con Cookie Jar
@@ -77,6 +80,8 @@ pub fn proxy_csrf_sync_url(
         req_builder = req_builder.header("Origin", &target_origin);
     }
 
+    req_builder = apply_sandra_upstream_headers(req_builder, remote_url, app_id);
+
     let body_bytes = request.body().clone();
     if !body_bytes.is_empty() {
         req_builder = req_builder.body(body_bytes);
@@ -133,20 +138,10 @@ pub fn proxy_csrf_sync_url(
     let mut response_builder = Response::builder().status(status.as_u16());
     for (name, value) in headers.iter() {
         let name_str = name.as_str().to_lowercase();
-        if name_str != "set-cookie"
-            && name_str != "x-frame-options"
-            && name_str != "content-security-policy"
-            && name_str != "access-control-allow-origin"
-            && name_str != "content-encoding"
-            && name_str != "content-length"
-            && name_str != "transfer-encoding"
-        {
+        if !is_blocked_upstream_response_header(&name_str) {
             response_builder = response_builder.header(name, value);
         }
     }
 
-    Ok(response_builder
-        .header("Access-Control-Allow-Origin", "*")
-        .header("X-Frame-Options", "ALLOWALL")
-        .body(body)?)
+    Ok(apply_sandra_iframe_headers(response_builder).body(body)?)
 }

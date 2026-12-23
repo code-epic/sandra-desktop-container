@@ -1,5 +1,6 @@
 import { Injectable } from '@angular/core';
 import { Subject } from 'rxjs';
+import { AudioService } from './audio.service';
 
 /**
  * Global Snap Message Service
@@ -19,6 +20,8 @@ export interface SnapData {
 export class SnapService {
     private snapSubject = new Subject<SnapData>();
     snap$ = this.snapSubject.asObservable();
+
+    constructor(private audioService: AudioService) {}
 
     /**
      * Show a subtle message near the mouse cursor or center of screen
@@ -47,5 +50,11 @@ export class SnapService {
             type,
             icon
         });
+
+        if (type === 'error') {
+            this.audioService.playSound('error');
+        } else if (type === 'warning') {
+            this.audioService.playSound('warning');
+        }
     }
 }

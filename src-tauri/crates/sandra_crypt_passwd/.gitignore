@@ -1,0 +1,8 @@
+/target
+/sandra_crypt_passwd
+sdr_signing.key
+*.key
+*.db
+*.db-shm
+*.db-wal
+*.age

@@ -380,6 +380,14 @@ pub fn init_tables(conn: &Connection) -> Result<(), String> {
 }
 
 pub fn seed_db(conn: &Connection) -> Result<(), String> {
+    // Migración automática de ID legado ('sandra-consola' / 'consola-sandra') a 'sandra.app.consola'
+    let _ = conn.execute(
+        "UPDATE desktop_apps SET app_id = 'sandra.app.consola'
+         WHERE app_id IN ('sandra-consola', 'consola-sandra')
+           AND NOT EXISTS (SELECT 1 FROM desktop_apps WHERE app_id = 'sandra.app.consola')",
+        [],
+    );
+
     // Seed Data (if empty)
     let count: i32 = conn
         .query_row("SELECT COUNT(*) FROM desktop_apps", [], |row| row.get(0))
@@ -388,7 +396,7 @@ pub fn seed_db(conn: &Connection) -> Result<(), String> {
     if count == 0 {
         conn.execute_batch("
             INSERT INTO desktop_apps (app_id, name, icon, external_url, is_installed) VALUES
-                ('sandra-consola', 'Consola Sandra', 'fas fa-laptop-code', 'https://code-epic.com/consola/', 1);
+                ('sandra.app.consola', 'Consola Sandra', 'fas fa-laptop-code', 'https://code-epic.com/consola/', 1);
         ").map_err(|e| e.to_string())?;
     }
     Ok(())

@@ -10,7 +10,9 @@ import { CommonModule } from "@angular/common";
 import { DomSanitizer } from "@angular/platform-browser";
 import { AppStateService } from "../../core/services/app-state.service";
 import { SnapService } from "../../core/services/snap.service";
-import { Observable } from "rxjs";
+import { ProjectProfileService } from "../../core/services/project-profile.service";
+import { Observable, Subscription } from "rxjs";
+import { take } from "rxjs/operators";
 
 @Component({
   selector: "app-sidebar",
@@ -34,20 +36,21 @@ export class SidebarComponent implements OnInit, OnDestroy {
   currentDateStr: string = "";
   currentTimeStr: string = "";
   private timerId: any;
+  private profileSub?: Subscription;
 
   constructor(
     public appState: AppStateService,
     private sanitizer: DomSanitizer,
-    private snapService: SnapService
+    private snapService: SnapService,
+    private projectProfileService: ProjectProfileService
   ) {
     this.isOpen$ = this.appState.leftSidebarOpen$;
     this.activeTab$ = this.appState.activeTabId$;
   }
 
   get canAccessProjects(): boolean {
-    if (!this.hasJwt || !this.username) return false;
-    // user inicie con el prefijo [inf|pla|sec|audi].[dev|qa|pro].
-    return /^(inf|pla|sec|audi)\.(dev|qa|pro)/.test(this.username.toLowerCase());
+    if (!this.hasJwt) return false;
+    return this.projectProfileService.evaluateCurrentJwt(this.username).allowed;
   }
 
   ngOnInit() {
@@ -55,12 +58,20 @@ export class SidebarComponent implements OnInit, OnDestroy {
     this.timerId = setInterval(() => {
       this.updateDateTime();
     }, 1000);
+    this.profileSub = this.projectProfileService.config$.subscribe(() => {
+      this.activeTab$.pipe(take(1)).subscribe((tab) => {
+        if (!this.canAccessProjects && tab === "proyectos") {
+          this.appState.setActiveTab("dashboard");
+        }
+      });
+    });
   }
 
   ngOnDestroy() {
     if (this.timerId) {
       clearInterval(this.timerId);
     }
+    this.profileSub?.unsubscribe();
   }
 
   updateDateTime() {

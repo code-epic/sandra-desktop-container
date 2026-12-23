@@ -410,3 +410,371 @@
   to { opacity: 1; transform: translateY(0); }
 }
 .fade-in-up { animation: fadeInUp 0.4s cubic-bezier(0.165, 0.84, 0.44, 1); }
+
+/* --- Server Availability & Layout Polish --- */
+.sidebar-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sidebar-summary {
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.sidebar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.refresh-conn-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: #f1f5f9;
+  color: #475569;
+  border: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.2s, color 0.2s;
+}
+
+.refresh-conn-btn:hover:not(:disabled) {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+.conn-main-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+
+.conn-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.conn-display-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conn-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.64rem;
+  font-weight: 700;
+  background: #f1f5f9;
+  color: #64748b;
+  flex-shrink: 0;
+}
+
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.conn-status-pill.is-active-conn {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.conn-status-pill.is-active-conn .status-dot {
+  animation: connDotPulse 1.6s ease-in-out infinite;
+}
+
+.conn-status-pill.is-online {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.conn-status-pill.is-offline {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.conn-status-pill.is-checking {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.editor-header-flex {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.editor-header-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.btn-test-host {
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+
+.btn-test-host:hover:not(:disabled) {
+  background: #e2e8f0;
+  transform: translateY(-1px);
+}
+
+/* --- Modales Estilo Guardar Registros Animados --- */
+.conn-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 9500;
+  padding: 20px;
+  animation: connOverlayFade 0.22s ease forwards;
+}
+
+.conn-modal-card {
+  width: 100%;
+  max-width: 440px;
+  background: #ffffff;
+  border-radius: 20px;
+  padding: 34px 26px 24px;
+  position: relative;
+  overflow: visible;
+  box-shadow: 0 24px 48px -12px rgba(15, 23, 42, 0.24), 0 8px 16px -6px rgba(15, 23, 42, 0.1);
+  animation: connModalSpring 0.34s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.conn-avatar-badge {
+  position: relative;
+  width: 66px;
+  height: 66px;
+  margin: -64px auto 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.6rem;
+  animation: connIconFloat 2.8s ease-in-out infinite;
+}
+
+.conn-avatar-badge.tone-info {
+  border: 4px solid #eff6ff;
+  color: #3b82f6;
+  box-shadow: 0 8px 20px rgba(59, 130, 246, 0.2);
+}
+
+.conn-avatar-badge.tone-success {
+  border: 4px solid #ecfdf5;
+  color: #10b981;
+  box-shadow: 0 8px 20px rgba(16, 185, 129, 0.2);
+}
+
+.conn-avatar-badge.tone-warning {
+  border: 4px solid #fffbeb;
+  color: #d97706;
+  box-shadow: 0 8px 20px rgba(217, 119, 6, 0.2);
+}
+
+.conn-avatar-badge.tone-error {
+  border: 4px solid #fef2f2;
+  color: #dc2626;
+  box-shadow: 0 8px 20px rgba(220, 38, 38, 0.2);
+}
+
+.conn-avatar-ring {
+  position: absolute;
+  inset: -7px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  opacity: 0.35;
+  animation: connPulseRing 2.1s ease-out infinite;
+  pointer-events: none;
+}
+
+.conn-modal-body {
+  text-align: center;
+}
+
+.conn-modal-title {
+  margin: 0 0 8px;
+  font-size: 1.32rem;
+  font-weight: 700;
+  color: #1e293b;
+}
+
+.conn-modal-subtitle {
+  margin: 0 0 18px;
+  font-size: 0.92rem;
+  color: #64748b;
+  line-height: 1.48;
+}
+
+.conn-details-box {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: left;
+}
+
+.conn-detail-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.83rem;
+}
+
+.conn-detail-label {
+  color: #64748b;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.conn-detail-value {
+  color: #1e293b;
+  text-align: right;
+}
+
+.text-emerald {
+  color: #10b981;
+}
+
+.conn-detail-code {
+  background: #e2e8f0;
+  color: #0f172a;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.conn-progress-track {
+  width: 100%;
+  height: 8px;
+  background: #e2e8f0;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.conn-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #3b82f6, #10b981);
+  border-radius: 999px;
+  transition: width 0.35s ease;
+}
+
+.conn-modal-actions {
+  display: flex;
+  gap: 12px;
+  margin-top: 22px;
+}
+
+.btn-conn-primary,
+.btn-conn-danger,
+.btn-conn-neutral {
+  flex: 1;
+  border: none;
+  border-radius: 11px;
+  padding: 11px 18px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  transition: transform 0.16s ease, background-color 0.2s ease;
+}
+
+.btn-conn-primary {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.btn-conn-primary:hover {
+  background: #bbf7d0;
+  transform: translateY(-1px);
+}
+
+.btn-conn-danger {
+  background: #fee2e2;
+  color: #dc2626;
+}
+
+.btn-conn-danger:hover {
+  background: #fecaca;
+  transform: translateY(-1px);
+}
+
+.btn-conn-neutral {
+  background: #f1f5f9;
+  color: #334155;
+}
+
+.btn-conn-neutral:hover {
+  background: #e2e8f0;
+  transform: translateY(-1px);
+}
+
+@keyframes connOverlayFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes connModalSpring {
+  0% { opacity: 0; transform: translateY(18px) scale(0.94); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes connPulseRing {
+  0% { transform: scale(0.92); opacity: 0.75; }
+  75% { transform: scale(1.22); opacity: 0; }
+  100% { transform: scale(1.22); opacity: 0; }
+}
+
+@keyframes connIconFloat {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3px); }
+}
+
+@keyframes connDotPulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.35); opacity: 0.6; }
+}

@@ -23,10 +23,21 @@
         <!-- Sidebar List -->
         <aside class="conn-sidebar">
             <div class="sidebar-top">
-                <span class="sidebar-title">Guardados</span>
-                <button class="add-conn-btn" (click)="resetForm()" title="Nueva Conexión">
-                    <i class="fas fa-plus"></i>
-                </button>
+                <div class="sidebar-title-group">
+                    <span class="sidebar-title">Servidores</span>
+                    <span class="sidebar-summary" *ngIf="savedConnections.length > 0">
+                        {{ availableServersCount }} disp · {{ activeServersCount }} act
+                    </span>
+                </div>
+                <div class="sidebar-actions">
+                    <button class="refresh-conn-btn" (click)="checkAllServersAvailability(true)"
+                        [disabled]="isScanningServers" title="Verificar disponibilidad de servidores">
+                        <i class="fas fa-sync-alt" [class.fa-spin]="isScanningServers"></i>
+                    </button>
+                    <button class="add-conn-btn" (click)="resetForm()" title="Nueva Conexión">
+                        <i class="fas fa-plus"></i>
+                    </button>
+                </div>
             </div>
             
             <div class="conn-scroller">
@@ -35,10 +46,20 @@
                     [class.is-connected]="conn.is_connected" 
                     (click)="selectConnection(conn)">
                     <div class="conn-main-info">
-                        <span class="conn-display-name">{{ conn.name }} </span>
+                        <div class="conn-title-row">
+                            <span class="conn-display-name">{{ conn.name }}</span>
+                            <span class="conn-status-pill"
+                                [class.is-active-conn]="conn.is_connected"
+                                [class.is-online]="!conn.is_connected && conn.id !== undefined && serverAvailability[conn.id] === 'online'"
+                                [class.is-offline]="!conn.is_connected && conn.id !== undefined && serverAvailability[conn.id] === 'offline'"
+                                [class.is-checking]="!conn.is_connected && conn.id !== undefined && serverAvailability[conn.id] === 'checking'">
+                                <span class="status-dot"></span>
+                                {{ conn.is_connected ? 'Activo' : (conn.id !== undefined && serverAvailability[conn.id] === 'online' ? 'Disponible' : (conn.id !== undefined && serverAvailability[conn.id] === 'checking' ? 'Probando' : 'Inactivo')) }}
+                            </span>
+                        </div>
                         <code class="conn-address">{{ conn.ip_address }}:{{ conn.port }}</code>
                     </div>
-                    <button class="delete-icon-btn" (click)="deleteConn($event, conn.id!)">
+                    <button class="delete-icon-btn" (click)="deleteConn($event, conn.id!)" title="Eliminar perfil">
                         <i class="fas fa-trash-alt"></i>
                     </button>
                 </div>
@@ -54,10 +75,27 @@
         <main class="conn-editor">
             <!-- Header Fijo -->
             <div class="editor-fixed-header">
-                <h2 class="editor-title">
-                    <i class="fas" [class.fa-edit]="form.id" [class.fa-plus-circle]="!form.id"></i>
-                    {{ form.id ? 'Editar Conexión' : 'Nueva Conexión' }}
-                </h2>
+                <div class="editor-header-flex">
+                    <h2 class="editor-title">
+                        <i class="fas" [class.fa-edit]="form.id" [class.fa-plus-circle]="!form.id"></i>
+                        {{ form.id ? 'Editar Conexión' : 'Nueva Conexión' }}
+                    </h2>
+                    <div class="editor-header-status">
+                        <span class="conn-status-pill" *ngIf="form.ip_address"
+                            [class.is-active-conn]="form.is_connected"
+                            [class.is-online]="!form.is_connected && verifyStatus === 'success'"
+                            [class.is-offline]="!form.is_connected && verifyStatus === 'error'"
+                            [class.is-checking]="!form.is_connected && verifyStatus === 'checking'">
+                            <span class="status-dot"></span>
+                            {{ form.is_connected ? 'Sesión Activa' : (verifyStatus === 'success' ? 'Disponible' : (verifyStatus === 'checking' ? 'Verificando...' : (verifyStatus === 'error' ? 'No disponible' : 'Sin verificar'))) }}
+                        </span>
+                        <button type="button" class="btn-test-host" *ngIf="form.ip_address"
+                            (click)="verifyHost(true)" [disabled]="verifyStatus === 'checking'">
+                            <i class="fas" [class.fa-satellite-dish]="verifyStatus !== 'checking'" [class.fa-circle-notch]="verifyStatus === 'checking'" [class.fa-spin]="verifyStatus === 'checking'"></i>
+                            Probar Host
+                        </button>
+                    </div>
+                </div>
             </div>
 
             <!-- Área con Scroll -->
@@ -194,184 +232,142 @@
 </div>
 
 
-  <!-- Connection Progress Modal -->
-    <!-- Connection Progress Modal (Certificate Style) -->
-    <div class="modal-overlay" *ngIf="showModal">
-        <div class="certificate-modal-card fade-in-up">
-            <div class="cert-header info" style="background: #eff6ff;">
-                <div class="cert-icon-circle" style="color: #3b82f6;">
-                    <i class="fas fa-bolt"></i>
-                </div>
-                <div class="cert-badge" style="background: #3b82f6;">Enlazando...</div>
-            </div>
+  <!-- Connection Progress Modal (Estilo Guardar Registros Animado) -->
+  <div class="conn-modal-overlay" *ngIf="showModal">
+    <div class="conn-modal-card">
+      <div class="conn-avatar-badge tone-info">
+        <span class="conn-avatar-ring"></span>
+        <i class="fas fa-bolt"></i>
+      </div>
+      <div class="conn-modal-body">
+        <h3 class="conn-modal-title">Iniciando Conexión</h3>
+        <p class="conn-modal-subtitle">Estableciendo enlace con <strong>{{ form.name }}</strong></p>
 
-            <div class="cert-content">
-                <h3 class="cert-title">Iniciando Conexión</h3>
-                <p class="cert-subtitle">Servidor: <strong>{{ form.name }}</strong></p>
-
-                <div class="cert-inner-card">
-                    <i class="fas fa-sync fa-spin cert-inner-icon"></i>
-                    <p class="cert-msg">{{ connStatusMsg }}</p>
-
-                    <div class="progress-wrap-elegant" style="margin-top: 20px;">
-                        <div class="progress-bar-elegant">
-                            <div class="progress-fill-elegant" [style.width.%]="connProgress"></div>
-                        </div>
-                    </div>
-
-                    <div class="cert-grid">
-                        <div class="cert-grid-item">
-                            <div class="cert-grid-label">FASE</div>
-                            <div class="cert-grid-value" style="color: #3b82f6;">{{ connProgress < 50 ? 'NEGOCIACION' : 'AUTORIZACION' }}</div>
-                        </div>
-                        <div class="cert-grid-item">
-                            <div class="cert-grid-label">CIFRADO</div>
-                            <div class="cert-grid-value">AES-256-GCM</div>
-                        </div>
-                    </div>
-                </div>
-            </div>
+        <div class="conn-details-box">
+          <div class="conn-detail-row">
+            <span class="conn-detail-label"><i class="fas fa-sync fa-spin"></i> Estado</span>
+            <strong class="conn-detail-value">{{ connStatusMsg }}</strong>
+          </div>
+          <div class="conn-progress-track">
+            <div class="conn-progress-fill" [style.width.%]="connProgress"></div>
+          </div>
+          <div class="conn-detail-row">
+            <span class="conn-detail-label"><i class="fas fa-layer-group"></i> Fase</span>
+            <code class="conn-detail-code">{{ connProgress < 50 ? 'NEGOCIACIÓN' : 'AUTORIZACIÓN' }}</code>
+          </div>
+          <div class="conn-detail-row">
+            <span class="conn-detail-label"><i class="fas fa-lock"></i> Cifrado</span>
+            <code class="conn-detail-code">AES-256-GCM</code>
+          </div>
         </div>
+      </div>
     </div>
+  </div>
 
-    <!-- Welcome / Confetti Modal -->
-    <!-- Welcome / Success Modal (Certificate Style) -->
-    <div class="modal-overlay" *ngIf="showWelcomeModal">
-        <div class="certificate-modal-card fade-in-up">
-            <div class="cert-header success">
-                <div class="cert-icon-circle" style="color: #10b981;">
-                    <i class="fas fa-check-double"></i>
-                </div>
-                <div class="cert-badge" style="background: #10b981;">Verificado SDC</div>
-            </div>
+  <!-- Welcome / Success Modal (Estilo Guardar Registros Animado) -->
+  <div class="conn-modal-overlay" *ngIf="showWelcomeModal" (click)="closeWelcome()">
+    <div class="conn-modal-card" (click)="$event.stopPropagation()">
+      <div class="conn-avatar-badge tone-success">
+        <span class="conn-avatar-ring"></span>
+        <i class="fas fa-check-double"></i>
+      </div>
+      <div class="conn-modal-body">
+        <h3 class="conn-modal-title">¡Bienvenido a Sandra!</h3>
+        <p class="conn-modal-subtitle">
+          La sesión ha sido firmada y autorizada para el perfil <strong>{{ form.name }}</strong>.
+        </p>
 
-            <div class="cert-content">
-                <h3 class="cert-title">¡Bienvenido a Sandra!</h3>
-                <p class="cert-subtitle">Enlace establecido con éxito.</p>
-
-                <div class="cert-inner-card" style="border-color: #d1fae5;">
-                    <i class="fas fa-certificate cert-inner-icon" style="color: #10b981;"></i>
-                    <p class="cert-msg">La sesión ha sido firmada y autorizada para el perfil <strong>{{ form.name }}</strong>. Todos los servicios de gestión están ahora disponibles.</p>
-
-                    <div class="cert-grid">
-                        <div class="cert-grid-item">
-                            <div class="cert-grid-label">ESTADO</div>
-                            <div class="cert-grid-value" style="color: #10b981;">CONECTADO</div>
-                        </div>
-                        <div class="cert-grid-item">
-                            <div class="cert-grid-label">PROTOCOLO</div>
-                            <div class="cert-grid-value">ALQUIMIA-SDC</div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <div class="cert-actions">
-                <button class="btn-cert" (click)="closeWelcome()">
-                    Continuar al Dashboard
-                </button>
-            </div>
+        <div class="conn-details-box">
+          <div class="conn-detail-row">
+            <span class="conn-detail-label"><i class="fas fa-signal"></i> Estado</span>
+            <strong class="conn-detail-value text-emerald">CONECTADO</strong>
+          </div>
+          <div class="conn-detail-row">
+            <span class="conn-detail-label"><i class="fas fa-shield-alt"></i> Protocolo</span>
+            <code class="conn-detail-code">ALQUIMIA-SDC</code>
+          </div>
+          <div class="conn-detail-row">
+            <span class="conn-detail-label"><i class="fas fa-server"></i> Servidor</span>
+            <code class="conn-detail-code">{{ form.ip_address }}:{{ form.port }}</code>
+          </div>
         </div>
-    </div>
 
-    <!-- Confirm Modal (Certificate Style) -->
-    <div class="modal-overlay" *ngIf="showConfirmModal">
-        <div class="certificate-modal-card fade-in-up">
-            <!-- Header with Badge -->
-            <div class="cert-header alert">
-                <div class="cert-icon-circle">
-                    <i class="fas fa-fingerprint"></i>
-                </div>
-                <div class="cert-badge">Acción Requerida</div>
-            </div>
-
-            <!-- Main Content -->
-            <div class="cert-content">
-                <h3 class="cert-title">{{ confirmTitle }}</h3>
-                <p class="cert-subtitle">Perfil: <strong>{{ form.name }}</strong></p>
-
-                <!-- Inner Security Card -->
-                <div class="cert-inner-card">
-                    <i class="fas fa-shield-alt cert-inner-icon"></i>
-                    <p class="cert-msg">{{ confirmMessage }}</p>
-
-                    <div class="cert-grid">
-                        <div class="cert-grid-item">
-                            <div class="cert-grid-label">ESTADO</div>
-                            <div class="cert-grid-value error">ADVERTENCIA</div>
-                        </div>
-                        <div class="cert-grid-item">
-                            <div class="cert-grid-label">PROTOCOLO</div>
-                            <div class="cert-grid-value">SDC-Seguridad</div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Info Help -->
-                <div class="cert-info-box">
-                    <i class="fas fa-info-circle"></i>
-                    <span>Esta acción eliminará permanentemente la configuración del perfil de la base de datos local.</span>
-                </div>
-            </div>
-
-            <!-- Footer Actions -->
-            <div class="cert-actions">
-                <button class="btn-cert danger" (click)="executeConfirm()">
-                    {{ confirmBtnParams.text }}
-                </button>
-                <button class="btn-cert outline" (click)="closeConfirm()">
-                    Cancelar
-                </button>
-            </div>
-        <    <!-- Feedback Modal (Certificate Style) -->
-    <div class="modal-overlay" *ngIf="showFeedbackModal">
-        <div class="certificate-modal-card fade-in-up">
-            <div class="cert-header" [ngClass]="{
-                'success': feedbackType === 'success',
-                'alert': feedbackType === 'error',
-                'info': feedbackType === 'info'
-            }" [style.background]="feedbackType === 'info' ? '#eff6ff' : ''">
-                <div class="cert-icon-circle" [ngStyle]="{
-                    'color': feedbackType === 'success' ? '#10b981' : (feedbackType === 'error' ? '#ef4444' : '#3b82f6')
-                }">
-                    <i class="fas" [class.fa-check]="feedbackType === 'success'"
-                        [class.fa-exclamation-triangle]="feedbackType === 'error'" 
-                        [class.fa-info-circle]="feedbackType === 'info'"></i>
-                </div>
-                <div class="cert-badge" [ngStyle]="{
-                    'background': feedbackType === 'success' ? '#10b981' : (feedbackType === 'error' ? '#ef4444' : '#3b82f6')
-                }">Notificación SDC</div>
-            </div>
-
-            <div class="cert-content">
-                <h3 class="cert-title">{{ feedbackTitle }}</h3>
-                <p class="cert-subtitle">Detalle del sistema</p>
-
-                <div class="cert-inner-card">
-                    <i class="fas fa-envelope-open-text cert-inner-icon"></i>
-                    <p class="cert-msg">{{ feedbackMessage }}</p>
-
-                    <div class="cert-grid">
-                        <div class="cert-grid-item">
-                            <div class="cert-grid-label">TIPO</div>
-                            <div class="cert-grid-value" [ngStyle]="{
-                                'color': feedbackType === 'success' ? '#10b981' : (feedbackType === 'error' ? '#ef4444' : '#3b82f6')
-                            }">{{ feedbackType | uppercase }}</div>
-                        </div>
-                        <div class="cert-grid-item">
-                            <div class="cert-grid-label">FECHA</div>
-                            <div class="cert-grid-value">{{ 'AHORA' }}</div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <div class="cert-actions">
-                <button class="btn-cert" (click)="closeFeedback()">
-                    Aceptar
-                </button>
-            </div>
+        <div class="conn-modal-actions">
+          <button type="button" class="btn-conn-primary" (click)="closeWelcome()">
+            Continuar al Dashboard
+          </button>
         </div>
+      </div>
     </div>
- </div>
+  </div>
+
+  <!-- Confirm Modal (Estilo Guardar Registros Animado) -->
+  <div class="conn-modal-overlay" *ngIf="showConfirmModal" (click)="closeConfirm()">
+    <div class="conn-modal-card" (click)="$event.stopPropagation()">
+      <div class="conn-avatar-badge tone-warning">
+        <span class="conn-avatar-ring"></span>
+        <i class="fas fa-exclamation-triangle"></i>
+      </div>
+      <div class="conn-modal-body">
+        <h3 class="conn-modal-title">{{ confirmTitle }}</h3>
+        <p class="conn-modal-subtitle">{{ confirmMessage }}</p>
+
+        <div class="conn-details-box">
+          <div class="conn-detail-row">
+            <span class="conn-detail-label"><i class="fas fa-server"></i> Perfil</span>
+            <strong class="conn-detail-value">{{ form.name }}</strong>
+          </div>
+          <div class="conn-detail-row">
+            <span class="conn-detail-label"><i class="fas fa-shield-alt"></i> Protocolo</span>
+            <code class="conn-detail-code">SDC-Seguridad</code>
+          </div>
+        </div>
+
+        <div class="conn-modal-actions">
+          <button type="button" class="btn-conn-danger" (click)="executeConfirm()">
+            <i class="fas" [ngClass]="confirmBtnParams.icon"></i> {{ confirmBtnParams.text }}
+          </button>
+          <button type="button" class="btn-conn-neutral" (click)="closeConfirm()">
+            Cancelar
+          </button>
+        </div>
+      </div>
     </div>
+  </div>
+
+  <!-- Feedback Modal (Estilo Guardar Registros Animado) -->
+  <div class="conn-modal-overlay" *ngIf="showFeedbackModal" (click)="closeFeedback()">
+    <div class="conn-modal-card" (click)="$event.stopPropagation()">
+      <div class="conn-avatar-badge"
+        [class.tone-success]="feedbackType === 'success'"
+        [class.tone-error]="feedbackType === 'error'"
+        [class.tone-info]="feedbackType === 'info'">
+        <span class="conn-avatar-ring"></span>
+        <i class="fas"
+          [class.fa-check]="feedbackType === 'success'"
+          [class.fa-times-circle]="feedbackType === 'error'"
+          [class.fa-info-circle]="feedbackType === 'info'"></i>
+      </div>
+      <div class="conn-modal-body">
+        <h3 class="conn-modal-title">{{ feedbackTitle }}</h3>
+        <p class="conn-modal-subtitle">{{ feedbackMessage }}</p>
+
+        <div class="conn-details-box">
+          <div class="conn-detail-row">
+            <span class="conn-detail-label"><i class="fas fa-tag"></i> Tipo</span>
+            <code class="conn-detail-code">{{ feedbackType | uppercase }}</code>
+          </div>
+          <div class="conn-detail-row">
+            <span class="conn-detail-label"><i class="fas fa-clock"></i> Registro</span>
+            <span class="conn-detail-value">Ahora</span>
+          </div>
+        </div>
+
+        <div class="conn-modal-actions">
+          <button type="button" class="btn-conn-neutral" (click)="closeFeedback()">
+            Aceptar
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>

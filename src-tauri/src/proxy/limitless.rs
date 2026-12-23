@@ -4,6 +4,9 @@ use tauri::http::{header::CONTENT_TYPE, Response};
 use tauri::AppHandle;
 
 use super::auditor::{emit_network_log, NetworkEventDetails, NetworkEventPayload};
+use super::utils::{
+    apply_sandra_iframe_headers, apply_sandra_upstream_headers, is_blocked_upstream_response_header,
+};
 use super::utils::create_response;
 
 // Mantiene un cliente HTTP persistente (con Cookie Jar) por cada App ID.
@@ -116,6 +119,8 @@ pub fn proxy_limitless_url(
             req_builder = req_builder.header("Referer", remote_url);
         }
     }
+
+    req_builder = apply_sandra_upstream_headers(req_builder, remote_url, app_id);
 
     let body_bytes = request.body().clone();
     if !body_bytes.is_empty() {
@@ -308,15 +313,8 @@ pub fn proxy_limitless_url(
     let mut response_builder = Response::builder().status(status.as_u16());
     for (name, value) in headers.iter() {
         let name_str = name.as_str().to_lowercase();
-        // ESTO ES CLAVE: No enviamos Set-Cookie al frontend. Rust se queda con las cookies.
-        if name_str != "set-cookie"
-            && name_str != "x-frame-options"
-            && name_str != "content-security-policy"
-            && name_str != "access-control-allow-origin"
-            && name_str != "content-encoding"
-            && name_str != "content-length"
-            && name_str != "transfer-encoding"
-        {
+        // ESTO ES CLAVE: No enviamos Set-Cookie ni cabeceras restrictivas al frontend. Rust se queda con las cookies.
+        if !is_blocked_upstream_response_header(&name_str) {
             // Fix: Reescribir Location para que el WebView siga en el proxy
             if name_str == "location" {
                 if let Ok(loc_str) = value.to_str() {
@@ -342,17 +340,5 @@ pub fn proxy_limitless_url(
         }
     }
 
-    Ok(response_builder
-        .header("Access-Control-Allow-Origin", "*")
-        .header(
-            "Access-Control-Allow-Methods",
-            "GET, POST, OPTIONS, PUT, DELETE, PATCH",
-        )
-        .header("Access-Control-Allow-Headers", "*")
-        .header("X-Frame-Options", "ALLOWALL")
-        .header(
-            "Content-Security-Policy",
-            "default-src * 'unsafe-inline' 'unsafe-eval' data: blob: sandra-app:;",
-        )
-        .body(body)?)
+    Ok(apply_sandra_iframe_headers(response_builder).body(body)?)
 }

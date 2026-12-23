@@ -64,14 +64,26 @@ export class WebSocketService {
         });
         this.unlistenFns.push(unlistenChat);
 
-        // 3. System Notifications
+        // 3. System Notifications & Campaigns
         const unlistenNotify = await listen('system-notification', (event: any) => {
             this.ngZone.run(() => {
-                const payload = event.payload;
+                const payload = event.payload || {};
+                const rawMsg = payload.message;
+                const msgText =
+                    typeof rawMsg === 'string'
+                        ? rawMsg
+                        : rawMsg && typeof rawMsg === 'object' && 'body' in rawMsg
+                          ? String(rawMsg.body ?? '')
+                          : JSON.stringify(rawMsg ?? '');
+                const msgTitle =
+                    payload.title ||
+                    (rawMsg && typeof rawMsg === 'object' && rawMsg.title ? String(rawMsg.title) : undefined) ||
+                    payload.from;
+
                 this.notificationsSubject.next({
                     id: payload.id,
-                    title: payload.title || payload.from,
-                    message: payload.message,
+                    title: msgTitle,
+                    message: msgText,
                     from: payload.from,
                     timestamp: new Date()
                 });

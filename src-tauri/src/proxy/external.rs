@@ -3,7 +3,10 @@ use tauri::http::{header::CONTENT_TYPE, Response};
 use tauri::AppHandle;
 
 use super::auditor::{emit_network_log, NetworkEventDetails, NetworkEventPayload};
-use super::utils::create_response;
+use super::utils::{
+    apply_sandra_iframe_headers, apply_sandra_upstream_headers, create_response,
+    is_blocked_upstream_response_header,
+};
 
 pub fn proxy_arbitrary_url(
     app_handle: &AppHandle,
@@ -34,7 +37,11 @@ pub fn proxy_arbitrary_url(
         ));
     }
 
-    let req_builder = client.get(remote_url);
+    let req_builder = apply_sandra_upstream_headers(
+        client.get(remote_url),
+        remote_url,
+        app_id_for_audit,
+    );
     // Para simplificar, asumimos GET simple. Si se necesitan HEADERS, se pueden extraer del request original pasándolos.
 
     let resp = req_builder.send()?;
@@ -226,32 +233,10 @@ pub fn proxy_arbitrary_url(
     let mut response_builder = Response::builder().status(status.as_u16());
     for (name, value) in headers.iter() {
         let name_str = name.as_str().to_lowercase();
-        if name_str != "x-frame-options"
-            && name_str != "content-security-policy"
-            && name_str != "access-control-allow-origin"
-            && name_str != "access-control-allow-credentials"
-            && name_str != "content-encoding"
-            && name_str != "content-length"
-            && name_str != "transfer-encoding"
-        {
+        if !is_blocked_upstream_response_header(&name_str) {
             response_builder = response_builder.header(name, value);
         }
     }
 
-    Ok(response_builder
-        .header("Access-Control-Allow-Origin", "*")
-        .header("Access-Control-Allow-Credentials", "true")
-        .header(
-            "Access-Control-Allow-Methods",
-            "GET, POST, OPTIONS, PUT, DELETE, PATCH",
-        )
-        .header("Access-Control-Allow-Headers", "*")
-        .header("Access-Control-Expose-Headers", "*")
-        .header("X-Frame-Options", "ALLOWALL")
-        .header("Referrer-Policy", "unsafe-url")
-        .header(
-            "Content-Security-Policy",
-            "default-src * 'unsafe-inline' 'unsafe-eval' data: blob: sandra-app:;",
-        )
-        .body(body)?)
+    Ok(apply_sandra_iframe_headers(response_builder).body(body)?)
 }

@@ -43,15 +43,23 @@
         <label>Contraseña maestra</label>
         <div class="keys-input">
           <i class="fas fa-lock"></i>
-          <input type="password" [(ngModel)]="createPasskey" [disabled]="creating"
+          <input [type]="showCreatePass ? 'text' : 'password'" [(ngModel)]="createPasskey" [disabled]="creating"
             placeholder="Mínimo 8 caracteres" autocomplete="off" autocapitalize="off" spellcheck="false" />
+          <button type="button" class="keys-eye-btn" (click)="showCreatePass = !showCreatePass"
+            [disabled]="creating" [attr.title]="showCreatePass ? 'Ocultar contraseña' : 'Ver contraseña'">
+            <i class="fas" [class.fa-eye-slash]="!showCreatePass" [class.fa-eye]="showCreatePass"></i>
+          </button>
         </div>
         <label>Confirmar contraseña</label>
         <div class="keys-input">
           <i class="fas fa-lock"></i>
-          <input type="password" [(ngModel)]="createConfirm" [disabled]="creating"
+          <input [type]="showCreateConfirm ? 'text' : 'password'" [(ngModel)]="createConfirm" [disabled]="creating"
             placeholder="Repita la contraseña" autocomplete="off" autocapitalize="off" spellcheck="false"
             (keyup.enter)="createVault()" />
+          <button type="button" class="keys-eye-btn" (click)="showCreateConfirm = !showCreateConfirm"
+            [disabled]="creating" [attr.title]="showCreateConfirm ? 'Ocultar contraseña' : 'Ver contraseña'">
+            <i class="fas" [class.fa-eye-slash]="!showCreateConfirm" [class.fa-eye]="showCreateConfirm"></i>
+          </button>
         </div>
       </div>
 
@@ -80,7 +88,7 @@
     </div>
 
     <!-- Bóveda bloqueada -->
-    <div class="keys-gate-card" *ngIf="status.exists">
+    <div class="keys-gate-card" *ngIf="status.exists" [class.recovery-expanded]="showRecovery">
       <div class="gate-icon"><i class="fas fa-lock"></i></div>
       <h2>Bóveda bloqueada</h2>
       <p class="gate-sub">
@@ -97,9 +105,13 @@
         <label>Contraseña maestra</label>
         <div class="keys-input">
           <i class="fas fa-lock"></i>
-          <input type="password" [(ngModel)]="unlockPasskey" [disabled]="unlocking"
+          <input [type]="showUnlockPass ? 'text' : 'password'" [(ngModel)]="unlockPasskey" [disabled]="unlocking"
             placeholder="Contraseña maestra" autocomplete="off" autocapitalize="off" spellcheck="false"
             (keyup.enter)="unlockVault()" autofocus />
+          <button type="button" class="keys-eye-btn" (click)="showUnlockPass = !showUnlockPass"
+            [disabled]="unlocking" [attr.title]="showUnlockPass ? 'Ocultar contraseña' : 'Ver contraseña'">
+            <i class="fas" [class.fa-eye-slash]="!showUnlockPass" [class.fa-eye]="showUnlockPass"></i>
+          </button>
         </div>
       </div>
 
@@ -107,7 +119,7 @@
         <i class="fas fa-circle-exclamation"></i> {{ unlockError }}
       </div>
 
-      <button class="keys-btn primary block" (click)="unlockVault()" [disabled]="unlocking">
+      <button type="button" class="keys-btn primary block" (click)="unlockVault()" [disabled]="unlocking">
         <i class="fas fa-circle-notch fa-spin" *ngIf="unlocking"></i>
         <i class="fas fa-lock-open" *ngIf="!unlocking"></i>
         {{ unlocking ? 'Desbloqueando...' : 'Desbloquear' }}
@@ -115,52 +127,106 @@
 
       <div class="gate-sep"><span>o</span></div>
 
-      <button class="keys-btn ghost block" (click)="importVault()" [disabled]="importingVault || unlocking">
+      <button type="button" class="keys-btn ghost block" (click)="importVault()" [disabled]="importingVault || unlocking">
         <i class="fas fa-circle-notch fa-spin" *ngIf="importingVault"></i>
         <i class="fas fa-file-import" *ngIf="!importingVault"></i>
         {{ importingVault ? 'Importando bóveda...' : 'Importar otra bóveda (.db)' }}
       </button>
 
-      <button class="keys-link" (click)="toggleRecovery()">
-        <i class="fas fa-life-ring"></i>
-        {{ showRecovery ? 'Ocultar recuperación' : '¿Olvidó su contraseña? Recuperar acceso' }}
+      <button type="button" class="keys-link" (click)="toggleRecovery()">
+        <i class="fas" [class.fa-chevron-up]="showRecovery" [class.fa-life-ring]="!showRecovery"></i>
+        {{ showRecovery ? 'Ocultar panel de recuperación' : '¿Olvidó su contraseña? Recuperar acceso' }}
       </button>
 
       <div class="recovery-box" *ngIf="showRecovery">
+        <div class="recovery-head">
+          <div class="recovery-title">
+            <i class="fas fa-shield-heart"></i>
+            <span>Recuperación con frase maestra</span>
+          </div>
+          <span class="recovery-word-badge" [class.complete]="recoveryWordCount === 12"
+            [class.invalid]="recoveryWordCount > 12">
+            {{ recoveryWordCount }} / 12 palabras
+          </span>
+        </div>
+
         <p class="recovery-hint">
-          Ingrese su frase de recuperación de 12 palabras y defina una nueva
-          contraseña maestra.
+          Ingrese o pegue las 12 palabras de respaldo (separadas por espacios o guiones) y establezca una nueva contraseña maestra.
         </p>
-        <label>Frase de recuperación</label>
-        <textarea rows="3" [(ngModel)]="recoveryPhraseInput" [disabled]="recovering"
-          placeholder="palabra1 palabra2 palabra3 ..." autocomplete="off" spellcheck="false"></textarea>
+
+        <div class="recovery-field-header">
+          <label>Frase de recuperación (12 palabras)</label>
+          <div class="recovery-mini-actions">
+            <button type="button" class="recovery-chip-btn" (click)="pasteRecoveryPhrase()" [disabled]="recovering">
+              <i class="fas fa-paste"></i> Pegar
+            </button>
+            <button type="button" class="recovery-chip-btn" *ngIf="recoveryPhraseInput" (click)="clearRecoveryPhrase()"
+              [disabled]="recovering">
+              <i class="fas fa-eraser"></i> Limpiar
+            </button>
+          </div>
+        </div>
+
+        <textarea class="recovery-textarea" rows="3" [(ngModel)]="recoveryPhraseInput" [disabled]="recovering"
+          placeholder="palabra1-palabra2-palabra3 ... o separadas por espacios" autocomplete="off"
+          autocapitalize="off" spellcheck="false"></textarea>
+
         <div class="recovery-row">
-          <div>
-            <label>Nueva contraseña</label>
+          <div class="recovery-field">
+            <label>Nueva contraseña maestra</label>
             <div class="keys-input">
               <i class="fas fa-key"></i>
-              <input type="password" [(ngModel)]="recoveryNewPasskey" [disabled]="recovering"
-                placeholder="Mínimo 8 caracteres" autocomplete="off" autocapitalize="off" spellcheck="false" />
+              <input [type]="showRecoveryPass ? 'text' : 'password'" [(ngModel)]="recoveryNewPasskey"
+                [disabled]="recovering" placeholder="Mínimo 8 caracteres" autocomplete="off"
+                autocapitalize="off" spellcheck="false" />
+              <button type="button" class="keys-eye-btn" (click)="showRecoveryPass = !showRecoveryPass"
+                [disabled]="recovering" [attr.title]="showRecoveryPass ? 'Ocultar contraseña' : 'Ver contraseña'">
+                <i class="fas" [class.fa-eye-slash]="!showRecoveryPass" [class.fa-eye]="showRecoveryPass"></i>
+              </button>
             </div>
           </div>
-          <div>
-            <label>Confirmar</label>
+
+          <div class="recovery-field">
+            <label>Confirmar nueva contraseña</label>
             <div class="keys-input">
-              <i class="fas fa-key"></i>
-              <input type="password" [(ngModel)]="recoveryConfirm" [disabled]="recovering"
-                placeholder="Repita la contraseña" autocomplete="off" autocapitalize="off" spellcheck="false" />
+              <i class="fas fa-check-double"></i>
+              <input [type]="showRecoveryConfirm ? 'text' : 'password'" [(ngModel)]="recoveryConfirm"
+                [disabled]="recovering" placeholder="Repita la nueva contraseña" autocomplete="off"
+                autocapitalize="off" spellcheck="false" (keyup.enter)="recoverVault()" />
+              <button type="button" class="keys-eye-btn" (click)="showRecoveryConfirm = !showRecoveryConfirm"
+                [disabled]="recovering" [attr.title]="showRecoveryConfirm ? 'Ocultar contraseña' : 'Ver contraseña'">
+                <i class="fas" [class.fa-eye-slash]="!showRecoveryConfirm" [class.fa-eye]="showRecoveryConfirm"></i>
+              </button>
             </div>
           </div>
+        </div>
+
+        <div class="recovery-match-hint"
+          *ngIf="recoveryNewPasskey && recoveryConfirm"
+          [class.matched]="recoveryNewPasskey === recoveryConfirm && recoveryNewPasskey.length >= 8"
+          [class.mismatched]="recoveryNewPasskey !== recoveryConfirm || recoveryNewPasskey.length < 8">
+          <i class="fas"
+            [class.fa-circle-check]="recoveryNewPasskey === recoveryConfirm && recoveryNewPasskey.length >= 8"
+            [class.fa-circle-info]="recoveryNewPasskey !== recoveryConfirm || recoveryNewPasskey.length < 8"></i>
+          <span>
+            {{
+              recoveryNewPasskey.length < 8
+                ? 'La nueva contraseña debe tener al menos 8 caracteres'
+                : (recoveryNewPasskey === recoveryConfirm
+                    ? 'Las contraseñas coinciden'
+                    : 'Las contraseñas aún no coinciden')
+            }}
+          </span>
         </div>
 
         <div class="keys-error" *ngIf="recoveryError">
           <i class="fas fa-circle-exclamation"></i> {{ recoveryError }}
         </div>
 
-        <button class="keys-btn primary block" (click)="recoverVault()" [disabled]="recovering">
+        <button type="button" class="keys-btn primary block" (click)="recoverVault()" [disabled]="recovering">
           <i class="fas fa-circle-notch fa-spin" *ngIf="recovering"></i>
           <i class="fas fa-life-ring" *ngIf="!recovering"></i>
-          {{ recovering ? 'Recuperando...' : 'Recuperar acceso' }}
+          {{ recovering ? 'Recuperando acceso...' : 'Restablecer y desbloquear bóveda' }}
         </button>
       </div>
     </div>
@@ -592,8 +658,12 @@
           <label>Secreto *</label>
           <div class="keys-input">
             <i class="fas fa-lock"></i>
-            <input type="password" [(ngModel)]="keyForm.secret" placeholder="Secreto a guardar"
-              autocomplete="off" autocapitalize="off" spellcheck="false" />
+            <input [type]="showKeyFormSecret ? 'text' : 'password'" [(ngModel)]="keyForm.secret"
+              placeholder="Secreto a guardar" autocomplete="off" autocapitalize="off" spellcheck="false" />
+            <button type="button" class="keys-eye-btn" (click)="showKeyFormSecret = !showKeyFormSecret"
+              [attr.title]="showKeyFormSecret ? 'Ocultar secreto' : 'Ver secreto'">
+              <i class="fas" [class.fa-eye-slash]="!showKeyFormSecret" [class.fa-eye]="showKeyFormSecret"></i>
+            </button>
           </div>
         </div>
 

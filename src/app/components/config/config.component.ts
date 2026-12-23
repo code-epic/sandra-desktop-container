@@ -13,6 +13,22 @@ import { SnapService } from '../../core/services/snap.service';
 import { CaucionService } from '../../core/services/caucion.service';
 import { BiometricsService, BiometricProfile } from '../../core/services/biometrics.service';
 import { FaceEnrollModalComponent } from '../face-enroll-modal/face-enroll-modal.component';
+import {
+  AudioService,
+  AudioSettings,
+  SoundEventType,
+  SoundPresetId,
+  VoiceTonePreset,
+  VOICE_TONE_PRESETS,
+  SOUND_EVENT_METAS,
+  SOUND_PRESET_OPTIONS
+} from '../../core/services/audio.service';
+import {
+  ProjectProfileService,
+  ProjectProfileConfig,
+  ProjectEnvType,
+  ProjectAccessEvaluation
+} from '../../core/services/project-profile.service';
 
 @Component({
   selector: 'app-config',
@@ -78,6 +94,19 @@ export class ConfigComponent implements OnInit {
   diagnosticsReport: any = null;
   showFullDiagnostics: boolean = false;
 
+  // --- Voz y Sonidos ---
+  voiceTonePresets = VOICE_TONE_PRESETS;
+  soundEventMetas = SOUND_EVENT_METAS;
+  soundPresetOptions = SOUND_PRESET_OPTIONS;
+  availableSpanishVoices: SpeechSynthesisVoice[] = [];
+  voiceSampleText: string = 'Bienvenidos a Sandra Desktop, tu espacio seguro está listo para trabajar.';
+  isDownloadingPack: boolean = false;
+
+  // --- Perfil y Patrones de Proyectos ---
+  newRuleSistema: string = '*';
+  newRuleAppIds: string = '';
+  newRuleEnvs: Record<ProjectEnvType, boolean> = { dev: true, qa: true, pro: false };
+
   constructor(
     public performance: PerformanceService,
     public updateService: UpdateService,
@@ -88,7 +117,9 @@ export class ConfigComponent implements OnInit {
     private securityService: SecurityService,
     private snapService: SnapService,
     private caucionService: CaucionService,
-    public biometricsService: BiometricsService
+    public biometricsService: BiometricsService,
+    public audioService: AudioService,
+    public projectProfileService: ProjectProfileService
   ) {
     const saved = localStorage.getItem('sandra_perf_mode') || 'auto';
     this.selectedPerfMode = saved;
@@ -99,6 +130,7 @@ export class ConfigComponent implements OnInit {
     this.checkInitialTotpStatus();
     await this.loadBuildInfo();
     await this.loadBiometricStatus();
+    this.loadAvailableVoices();
   }
 
   async loadBuildInfo() {
@@ -516,6 +548,21 @@ export class ConfigComponent implements OnInit {
 
   // --- MÉTODOS DE RECONOCIMIENTO FACIAL Y BÚNKER LOCAL ---
 
+  getEffectiveConnection(): any {
+    if (this.activeConnection) return this.activeConnection;
+    const activeConnStr = localStorage.getItem('active_connection');
+    if (activeConnStr) {
+      try {
+        const parsed = JSON.parse(activeConnStr);
+        if (parsed) return parsed;
+      } catch {}
+    }
+    if (this.availableConnections && this.availableConnections.length > 0) {
+      return this.availableConnections.find((c) => c.is_connected) || this.availableConnections[0];
+    }
+    return null;
+  }
+
   getCurrentUserLogin(): string {
     const token = this.getJwtToken();
     if (token) {
@@ -525,34 +572,37 @@ export class ConfigComponent implements OnInit {
         if (login) return login;
       } catch (e) {}
     }
-    if (this.activeConnection?.username) {
-      return this.activeConnection.username;
-    }
-    const activeConnStr = localStorage.getItem('active_connection');
-    if (activeConnStr) {
-      try {
-        const conn = JSON.parse(activeConnStr);
-        if (conn.username) return conn.username;
-      } catch (e) {}
+    const effConn = this.getEffectiveConnection();
+    if (effConn?.username) {
+      return effConn.username;
     }
     return '';
   }
 
   async loadBiometricStatus() {
+    const effConn = this.getEffectiveConnection();
     const user = this.getCurrentUserLogin();
-    if (!user) {
-      this.biometricProfile = null;
-      this.cdr.detectChanges();
-      return;
-    }
 
     this.isBiometricLoading = true;
     try {
-      this.biometricProfile = await this.biometricsService.getBiometricProfile(
-        user,
-        this.activeConnection?.id,
-        this.activeConnection?.hash
-      );
+      if (user) {
+        this.biometricProfile = await this.biometricsService.getBiometricProfile(
+          user,
+          effConn?.id,
+          effConn?.hash
+        );
+      } else {
+        const all = await this.biometricsService.getAllBiometricProfiles();
+        this.biometricProfile =
+          all.find(
+            (p) =>
+              (effConn?.id && p.connection_id === effConn.id) ||
+              (effConn?.hash && p.connection_hash === effConn.hash) ||
+              (effConn?.ip_address && p.ip_address === effConn.ip_address)
+          ) ||
+          all[0] ||
+          null;
+      }
     } catch (e) {
       console.error("Error al cargar estado biométrico:", e);
     } finally {
@@ -579,15 +629,16 @@ export class ConfigComponent implements OnInit {
   }
 
   async toggleBiometricStatus(event: any) {
-    const user = this.getCurrentUserLogin();
+    const user = this.biometricProfile?.user_login || this.getCurrentUserLogin();
     if (!user || !this.biometricProfile) return;
 
+    const effConn = this.getEffectiveConnection();
     const newStatus = event.target.checked;
     try {
       await this.biometricsService.toggleBiometricEnabled(
         user,
         newStatus,
-        this.activeConnection?.id
+        this.biometricProfile.connection_id ?? effConn?.id
       );
       this.biometricProfile.is_face_enabled = newStatus;
       this.snapService.show(
@@ -606,16 +657,17 @@ export class ConfigComponent implements OnInit {
   }
 
   async deleteBiometricProfile() {
-    const user = this.getCurrentUserLogin();
+    const user = this.biometricProfile?.user_login || this.getCurrentUserLogin();
     if (!user) return;
 
     const confirmed = confirm(`¿Está seguro de que desea eliminar el perfil biométrico facial y la clave guardada en el búnker para "${user}"?`);
     if (!confirmed) return;
 
+    const effConn = this.getEffectiveConnection();
     try {
       await this.biometricsService.deleteBiometricProfile(
         user,
-        this.activeConnection?.id
+        this.biometricProfile?.connection_id ?? effConn?.id
       );
       this.biometricProfile = null;
       this.snapService.show("Perfil biométrico eliminado", undefined, "info", "fa-trash");
@@ -629,6 +681,158 @@ export class ConfigComponent implements OnInit {
 
   toggleCleanPhotoPreview() {
     this.showCleanPhotoPreviewModal = !this.showCleanPhotoPreviewModal;
+    this.cdr.detectChanges();
+  }
+
+  // --- Gestión de Voz y Sonidos ---
+  get audioSettings(): AudioSettings {
+    return this.audioService.settings;
+  }
+
+  loadAvailableVoices() {
+    this.availableSpanishVoices = this.audioService.getAvailableSpanishVoices();
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.addEventListener?.('voiceschanged', () => {
+        this.availableSpanishVoices = this.audioService.getAvailableSpanishVoices();
+        this.cdr.detectChanges();
+      });
+    }
+    this.cdr.detectChanges();
+  }
+
+  selectVoiceTone(preset: VoiceTonePreset) {
+    this.audioService.applyVoiceTonePreset(preset);
+    this.cdr.detectChanges();
+  }
+
+  updateAudioField(patch: Partial<AudioSettings>) {
+    this.audioService.updateSettings(patch);
+    this.cdr.detectChanges();
+  }
+
+  testVoice() {
+    this.audioService.speak(this.voiceSampleText);
+  }
+
+  toggleSoundEvent(eventId: SoundEventType, enabled: boolean) {
+    this.audioService.updateEventConfig(eventId, { enabled });
+    this.cdr.detectChanges();
+  }
+
+  changeSoundPreset(eventId: SoundEventType, preset: SoundPresetId) {
+    this.audioService.updateEventConfig(eventId, { preset });
+    this.audioService.playSound(eventId, true);
+    this.cdr.detectChanges();
+  }
+
+  previewSound(eventId: SoundEventType) {
+    this.audioService.playSound(eventId, true);
+  }
+
+  async downloadSound(eventId: SoundEventType) {
+    try {
+      await this.audioService.downloadSoundWav(eventId);
+      this.snapService.show('Sonido .WAV descargado', undefined, 'success', 'fa-download');
+    } catch {
+      this.snapService.show('No se pudo exportar el sonido', undefined, 'error', 'fa-times-circle');
+    }
+  }
+
+  async downloadAllSounds() {
+    if (this.isDownloadingPack) return;
+    this.isDownloadingPack = true;
+    this.cdr.detectChanges();
+    try {
+      await this.audioService.downloadAllSounds();
+      this.snapService.show('Pack de sonidos .WAV descargado', undefined, 'success', 'fa-file-audio');
+    } catch {
+      this.snapService.show('Error descargando pack de sonidos', undefined, 'error', 'fa-times-circle');
+    } finally {
+      this.isDownloadingPack = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async onCustomSoundFileSelected(eventId: SoundEventType, inputEvent: Event) {
+    const input = inputEvent.target as HTMLInputElement;
+    const file = input?.files?.[0];
+    if (!file) return;
+    try {
+      await this.audioService.setCustomSound(eventId, file);
+      this.audioService.playSound(eventId, true);
+      this.snapService.show(`Audio "${file.name}" asignado`, undefined, 'success', 'fa-music');
+    } catch (err: any) {
+      this.snapService.show(err?.message || 'Error al cargar audio', undefined, 'error', 'fa-exclamation-triangle');
+    } finally {
+      input.value = '';
+      this.cdr.detectChanges();
+    }
+  }
+
+  clearCustomSound(eventId: SoundEventType) {
+    this.audioService.clearCustomSound(eventId);
+    this.snapService.show('Restaurado a tono sintetizado', undefined, 'info', 'fa-undo');
+    this.cdr.detectChanges();
+  }
+
+  resetAudioDefaults() {
+    this.audioService.resetDefaults();
+    this.snapService.show('Configuración de voz y sonidos restaurada', undefined, 'info', 'fa-undo');
+    this.cdr.detectChanges();
+  }
+
+  // --- Perfil y Patrones de Proyectos ---
+  get projectProfileConfig(): ProjectProfileConfig {
+    return this.projectProfileService.config;
+  }
+
+  get currentJwtProjectEval(): ProjectAccessEvaluation {
+    return this.projectProfileService.evaluateCurrentJwt(this.getCurrentUserLogin());
+  }
+
+  selectProjectMode(mode: ProjectEnvType | 'auto') {
+    this.projectProfileService.setActiveMode(mode);
+    const evalRes = this.currentJwtProjectEval;
+    if (!evalRes.allowed) {
+      this.audioService.playSound('alert');
+    } else {
+      this.audioService.playSound('success');
+    }
+    this.cdr.detectChanges();
+  }
+
+  updateProjectPattern(env: ProjectEnvType, value: string) {
+    this.projectProfileService.updatePatterns({ [env]: value });
+    this.cdr.detectChanges();
+  }
+
+  addProjectRule() {
+    const envs: ProjectEnvType[] = (['dev', 'qa', 'pro'] as ProjectEnvType[]).filter((e) => this.newRuleEnvs[e]);
+    if (envs.length === 0) {
+      this.snapService.show('Selecciona al menos un entorno (Dev, QA o Pro)', undefined, 'warning', 'fa-exclamation-triangle');
+      return;
+    }
+    this.projectProfileService.addRule(this.newRuleSistema, this.newRuleAppIds, envs);
+    this.newRuleSistema = '*';
+    this.newRuleAppIds = '';
+    this.snapService.show('Regla de proyecto agregada', undefined, 'success', 'fa-check-circle');
+    this.cdr.detectChanges();
+  }
+
+  toggleProjectRule(ruleId: string, enabled: boolean) {
+    this.projectProfileService.toggleRule(ruleId, enabled);
+    this.cdr.detectChanges();
+  }
+
+  removeProjectRule(ruleId: string) {
+    this.projectProfileService.removeRule(ruleId);
+    this.snapService.show('Regla eliminada', undefined, 'info', 'fa-trash');
+    this.cdr.detectChanges();
+  }
+
+  resetProjectProfileDefaults() {
+    this.projectProfileService.resetDefaults();
+    this.snapService.show('Patrones de proyectos restaurados', undefined, 'info', 'fa-undo');
     this.cdr.detectChanges();
   }
 }

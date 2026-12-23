@@ -17,6 +17,7 @@ pub struct BiometricProfile {
     pub ip_address: Option<String>,
     pub port: Option<i64>,
     pub is_face_enabled: bool,
+    pub template_version: u32,
     pub clean_photo_path: Option<String>,
     pub clean_photo_base64: Option<String>,
     pub created_at: String,
@@ -146,6 +147,10 @@ pub async fn save_biometric_vault(
     )
     .map_err(|e| format!("Error en base de datos al guardar búnker: {}", e))?;
 
+    let parsed_version = serde_json::from_str::<FaceTemplateData>(&face_template)
+        .map(|d| d.version)
+        .unwrap_or(1);
+
     Ok(BiometricProfile {
         user_login: trimmed_user,
         connection_id,
@@ -153,6 +158,7 @@ pub async fn save_biometric_vault(
         ip_address,
         port,
         is_face_enabled: true,
+        template_version: parsed_version,
         clean_photo_path: Some(photo_path_str),
         clean_photo_base64: if !clean_b64.is_empty() {
             Some(format!("data:image/jpeg;base64,{}", clean_b64))
@@ -175,38 +181,84 @@ pub async fn get_biometric_profile(
     let trimmed_user = user_login.trim().to_string();
     let conn = state.0.lock().map_err(|e| e.to_string())?;
 
-    let query = if connection_id.is_some() {
-        "SELECT user_login, connection_id, connection_hash, ip_address, port, is_face_enabled, clean_photo_path, created_at, updated_at
-         FROM biometric_vault WHERE user_login = ?1 AND connection_id = ?2 LIMIT 1"
-    } else if connection_hash.is_some() {
-        "SELECT user_login, connection_id, connection_hash, ip_address, port, is_face_enabled, clean_photo_path, created_at, updated_at
-         FROM biometric_vault WHERE user_login = ?1 AND connection_hash = ?2 LIMIT 1"
-    } else {
-        "SELECT user_login, connection_id, connection_hash, ip_address, port, is_face_enabled, clean_photo_path, created_at, updated_at
-         FROM biometric_vault WHERE user_login = ?1 LIMIT 1"
-    };
+    // Buscar primero coincidencia exacta con connection_id / connection_hash, y hacer fallback al perfil del usuario más reciente
+    let mut row_opt: Option<(String, Option<i64>, Option<String>, Option<String>, Option<i64>, bool, Option<String>, String, String, String)> = None;
 
-    let mut stmt = conn.prepare(query).map_err(|e| e.to_string())?;
+    if let Some(cid) = connection_id {
+        row_opt = conn
+            .query_row(
+                "SELECT user_login, connection_id, connection_hash, ip_address, port, is_face_enabled, clean_photo_path, created_at, updated_at, face_template
+                 FROM biometric_vault WHERE LOWER(user_login) = LOWER(?1) AND connection_id = ?2 LIMIT 1",
+                rusqlite::params![trimmed_user, cid],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1).unwrap_or(None),
+                        row.get(2).unwrap_or(None),
+                        row.get(3).unwrap_or(None),
+                        row.get(4).unwrap_or(None),
+                        row.get(5)?,
+                        row.get(6).unwrap_or(None),
+                        row.get(7).unwrap_or_default(),
+                        row.get(8).unwrap_or_default(),
+                        row.get(9).unwrap_or_default(),
+                    ))
+                },
+            )
+            .ok();
+    }
 
-    let mut rows = if let Some(cid) = connection_id {
-        stmt.query(rusqlite::params![trimmed_user, cid]).map_err(|e| e.to_string())?
-    } else if let Some(ref chash) = connection_hash {
-        stmt.query(rusqlite::params![trimmed_user, chash]).map_err(|e| e.to_string())?
-    } else {
-        stmt.query(rusqlite::params![trimmed_user]).map_err(|e| e.to_string())?
-    };
+    if row_opt.is_none() {
+        if let Some(ref chash) = connection_hash {
+            row_opt = conn
+                .query_row(
+                    "SELECT user_login, connection_id, connection_hash, ip_address, port, is_face_enabled, clean_photo_path, created_at, updated_at, face_template
+                     FROM biometric_vault WHERE LOWER(user_login) = LOWER(?1) AND connection_hash = ?2 LIMIT 1",
+                    rusqlite::params![trimmed_user, chash],
+                    |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1).unwrap_or(None),
+                            row.get(2).unwrap_or(None),
+                            row.get(3).unwrap_or(None),
+                            row.get(4).unwrap_or(None),
+                            row.get(5)?,
+                            row.get(6).unwrap_or(None),
+                            row.get(7).unwrap_or_default(),
+                            row.get(8).unwrap_or_default(),
+                            row.get(9).unwrap_or_default(),
+                        ))
+                    },
+                )
+                .ok();
+        }
+    }
 
-    if let Some(row) = rows.next().map_err(|e| e.to_string())? {
-        let u_login: String = row.get(0).map_err(|e| e.to_string())?;
-        let c_id: Option<i64> = row.get(1).unwrap_or(None);
-        let c_hash: Option<String> = row.get(2).unwrap_or(None);
-        let ip: Option<String> = row.get(3).unwrap_or(None);
-        let p: Option<i64> = row.get(4).unwrap_or(None);
-        let is_enabled: bool = row.get(5).map_err(|e| e.to_string())?;
-        let photo_path: Option<String> = row.get(6).unwrap_or(None);
-        let created_at: String = row.get(7).unwrap_or_default();
-        let updated_at: String = row.get(8).unwrap_or_default();
+    if row_opt.is_none() {
+        row_opt = conn
+            .query_row(
+                "SELECT user_login, connection_id, connection_hash, ip_address, port, is_face_enabled, clean_photo_path, created_at, updated_at, face_template
+                 FROM biometric_vault WHERE LOWER(user_login) = LOWER(?1) ORDER BY updated_at DESC LIMIT 1",
+                rusqlite::params![trimmed_user],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1).unwrap_or(None),
+                        row.get(2).unwrap_or(None),
+                        row.get(3).unwrap_or(None),
+                        row.get(4).unwrap_or(None),
+                        row.get(5)?,
+                        row.get(6).unwrap_or(None),
+                        row.get(7).unwrap_or_default(),
+                        row.get(8).unwrap_or_default(),
+                        row.get(9).unwrap_or_default(),
+                    ))
+                },
+            )
+            .ok();
+    }
 
+    if let Some((u_login, c_id, c_hash, ip, p, is_enabled, photo_path, created_at, updated_at, tmpl_json)) = row_opt {
         let mut photo_b64 = None;
         if let Some(ref path_str) = photo_path {
             if let Ok(bytes) = fs::read(path_str) {
@@ -216,6 +268,9 @@ pub async fn get_biometric_profile(
                 ));
             }
         }
+        let template_version = serde_json::from_str::<FaceTemplateData>(&tmpl_json)
+            .map(|d| d.version)
+            .unwrap_or(1);
 
         Ok(Some(BiometricProfile {
             user_login: u_login,
@@ -224,6 +279,7 @@ pub async fn get_biometric_profile(
             ip_address: ip,
             port: p,
             is_face_enabled: is_enabled,
+            template_version,
             clean_photo_path: photo_path,
             clean_photo_base64: photo_b64,
             created_at,
@@ -294,9 +350,14 @@ fn evaluate_biometric_match(stored_vec: &[f64], probe_vec: &[f64]) -> (f64, f64,
         return (0.0, 1.0, false);
     }
 
-    // 1. Embeddings de Red Neuronal Profunda (128 dimensiones de @vladmandic/face-api FaceNet)
-    // El estándar de la industria para reconocimiento facial en celulares / dispositivos edge
+    // 1. Embeddings de Red Neuronal Profunda (128 dimensiones de @vladmandic/face-api FaceRecognitionNet / dlib ResNet-34)
+    // IMPORTANTE: Estos embeddings NO están centrados en cero, por lo que la similitud coseno entre
+    // personas distintas suele superar 0.80–0.88. Solo la distancia Euclidiana es discriminativa.
     if stored_vec.len() == 128 {
+        if stored_vec.iter().any(|x| !x.is_finite()) || probe_vec.iter().any(|x| !x.is_finite()) {
+            return (0.0, 1.0, false);
+        }
+
         let mut sum_sq = 0.0;
         for i in 0..128 {
             let diff = stored_vec[i] - probe_vec[i];
@@ -304,12 +365,12 @@ fn evaluate_biometric_match(stored_vec: &[f64], probe_vec: &[f64]) -> (f64, f64,
         }
         let distance = sum_sq.sqrt();
 
-        // En FaceNet con vectores L2-normalizados y galería de 4 poses:
-        // Misma persona: distancia <= 0.46 (habitualmente 0.18..0.38)
-        // Personas distintas / oclusiones de manos: distancia >= 0.52..1.20+
-        // El umbral estricto de 0.46 garantiza seguridad de grado bancario sin falsos positivos.
-        let confidence = (1.0 - (distance * 0.60)).clamp(0.0, 1.0);
-        let is_valid = distance <= 0.46;
+        // En dlib ResNet-34 (FaceRecognitionNet):
+        // - Misma persona (frontal/leve giro): distancia 0.18..0.41
+        // - Personas distintas: distancia >= 0.52..0.95
+        // Umbral estricto de seguridad: <= 0.43
+        let confidence = (1.0 - (distance / 0.80)).clamp(0.0, 1.0);
+        let is_valid = distance <= 0.43;
 
         return (confidence, distance, is_valid);
     }
@@ -387,31 +448,35 @@ pub async fn verify_and_unlock_vault(
     let trimmed_user = user_login.trim().to_string();
     let conn = state.0.lock().map_err(|e| e.to_string())?;
 
-    let query = if connection_id.is_some() {
-        "SELECT is_face_enabled, face_template, encrypted_credentials
-         FROM biometric_vault WHERE user_login = ?1 AND connection_id = ?2 LIMIT 1"
-    } else {
-        "SELECT is_face_enabled, face_template, encrypted_credentials
-         FROM biometric_vault WHERE user_login = ?1 LIMIT 1"
-    };
+    // Intentar primero coincidencia exacta con connection_id, y si no existe (perfil global o reconexión), fallback por user_login
+    let mut record_opt: Option<(bool, String, String)> = None;
 
-    let mut stmt = conn.prepare(query).map_err(|e| e.to_string())?;
+    if let Some(cid) = connection_id {
+        record_opt = conn
+            .query_row(
+                "SELECT is_face_enabled, face_template, encrypted_credentials
+                 FROM biometric_vault WHERE LOWER(user_login) = LOWER(?1) AND connection_id = ?2 LIMIT 1",
+                rusqlite::params![trimmed_user, cid],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .ok();
+    }
 
-    let mut rows = if let Some(cid) = connection_id {
-        stmt.query(rusqlite::params![trimmed_user, cid]).map_err(|e| e.to_string())?
-    } else {
-        stmt.query(rusqlite::params![trimmed_user]).map_err(|e| e.to_string())?
-    };
+    if record_opt.is_none() {
+        record_opt = conn
+            .query_row(
+                "SELECT is_face_enabled, face_template, encrypted_credentials
+                 FROM biometric_vault WHERE LOWER(user_login) = LOWER(?1) AND is_face_enabled = 1
+                 ORDER BY updated_at DESC LIMIT 1",
+                rusqlite::params![trimmed_user],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .ok();
+    }
 
-    let (is_enabled, stored_template_json, encrypted_creds) = if let Some(row) =
-        rows.next().map_err(|e| e.to_string())?
-    {
-        let enabled: bool = row.get(0).map_err(|e| e.to_string())?;
-        let template: String = row.get(1).map_err(|e| e.to_string())?;
-        let creds: String = row.get(2).map_err(|e| e.to_string())?;
-        (enabled, template, creds)
-    } else {
-        return Err("No existe un perfil biométrico registrado para esta conexión".into());
+    let (is_enabled, stored_template_json, encrypted_creds) = match record_opt {
+        Some(rec) => rec,
+        None => return Err("No existe un perfil biométrico registrado para esta conexión".into()),
     };
 
     if !is_enabled {
@@ -425,18 +490,86 @@ pub async fn verify_and_unlock_vault(
     let probe_data: FaceTemplateData = serde_json::from_str(&probe_template)
         .map_err(|_| "Formato de muestra facial actual inválido".to_string())?;
 
-    // 2. Comparación biométrica multi-vector (Centro, Izquierda, Derecha, Arriba)
+    // 2. Comparación biométrica estricta
     let mut max_similarity = 0.0;
     let mut best_match_valid = false;
 
-    for stored_vec in &stored_data.vectors {
-        for probe_vec in &probe_data.vectors {
-            let (score, _chi_sq, is_valid) = evaluate_biometric_match(stored_vec, probe_vec);
-            if score > max_similarity {
-                max_similarity = score;
+    let valid_stored_128: Vec<&Vec<f64>> = stored_data
+        .vectors
+        .iter()
+        .filter(|v| v.len() == 128 && v.iter().all(|x| x.is_finite()))
+        .collect();
+    let valid_probe_128: Vec<&Vec<f64>> = probe_data
+        .vectors
+        .iter()
+        .filter(|v| v.len() == 128 && v.iter().all(|x| x.is_finite()))
+        .collect();
+
+    if !valid_stored_128.is_empty() && !valid_probe_128.is_empty() {
+        // Para v2, el índice 0 era un centroide L2-normalizado legado; usar los vectores individuales reales
+        let individual_stored: &[&Vec<f64>] = if stored_data.version == 2 && valid_stored_128.len() > 1 {
+            &valid_stored_128[1..]
+        } else if stored_data.version >= 3 && valid_stored_128.len() > 1 {
+            &valid_stored_128[1..]
+        } else {
+            &valid_stored_128[..]
+        };
+
+        // Calcular centroide aritmético (sin re-normalización L2) en el espacio nativo de FaceRecognitionNet
+        let mut centroid = vec![0.0; 128];
+        for v in individual_stored {
+            for i in 0..128 {
+                centroid[i] += v[i];
             }
-            if is_valid {
+        }
+        let n = individual_stored.len() as f64;
+        for i in 0..128 {
+            centroid[i] /= n;
+        }
+
+        for probe_vec in &valid_probe_128 {
+            let (centroid_score, centroid_dist, _) = evaluate_biometric_match(&centroid, probe_vec);
+            if centroid_score > max_similarity {
+                max_similarity = centroid_score;
+            }
+
+            let mut min_ind_dist = f64::MAX;
+            let mut sum_ind_dist = 0.0;
+            for stored_vec in individual_stored {
+                let (score, dist, _) = evaluate_biometric_match(stored_vec, probe_vec);
+                if score > max_similarity {
+                    max_similarity = score;
+                }
+                if dist < min_ind_dist {
+                    min_ind_dist = dist;
+                }
+                sum_ind_dist += dist;
+            }
+            let mean_ind_dist = sum_ind_dist / individual_stored.len() as f64;
+
+            // Exigir consenso simultáneo entre centroide, distancia mínima y distancia promedio
+            let passed = if stored_data.version >= 3 {
+                centroid_dist <= 0.43 && min_ind_dist <= 0.45 && mean_ind_dist <= 0.47
+            } else {
+                centroid_dist <= 0.42 && min_ind_dist <= 0.42 && mean_ind_dist <= 0.47
+            };
+
+            if passed {
                 best_match_valid = true;
+                break;
+            }
+        }
+    } else {
+        // Fallback para plantillas heredadas (LBP/HOG 1088-D u otras dimensiones)
+        for stored_vec in &stored_data.vectors {
+            for probe_vec in &probe_data.vectors {
+                let (score, _chi_sq, is_valid) = evaluate_biometric_match(stored_vec, probe_vec);
+                if score > max_similarity {
+                    max_similarity = score;
+                }
+                if is_valid {
+                    best_match_valid = true;
+                }
             }
         }
     }
@@ -470,18 +603,24 @@ pub async fn toggle_biometric_enabled(
     let trimmed_user = user_login.trim().to_string();
     let conn = state.0.lock().map_err(|e| e.to_string())?;
 
-    let rows_affected = if let Some(cid) = connection_id {
+    let mut rows_affected = if let Some(cid) = connection_id {
         conn.execute(
-            "UPDATE biometric_vault SET is_face_enabled = ?1, updated_at = CURRENT_TIMESTAMP WHERE user_login = ?2 AND connection_id = ?3",
+            "UPDATE biometric_vault SET is_face_enabled = ?1, updated_at = CURRENT_TIMESTAMP WHERE LOWER(user_login) = LOWER(?2) AND connection_id = ?3",
             rusqlite::params![enabled, trimmed_user, cid],
         )
+        .map_err(|e| e.to_string())?
     } else {
-        conn.execute(
-            "UPDATE biometric_vault SET is_face_enabled = ?1, updated_at = CURRENT_TIMESTAMP WHERE user_login = ?2",
-            rusqlite::params![enabled, trimmed_user],
-        )
+        0
+    };
+
+    if rows_affected == 0 {
+        rows_affected = conn
+            .execute(
+                "UPDATE biometric_vault SET is_face_enabled = ?1, updated_at = CURRENT_TIMESTAMP WHERE LOWER(user_login) = LOWER(?2)",
+                rusqlite::params![enabled, trimmed_user],
+            )
+            .map_err(|e| e.to_string())?;
     }
-    .map_err(|e| e.to_string())?;
 
     if rows_affected == 0 {
         return Err("No se encontró el perfil biométrico especificado".into());
@@ -503,30 +642,46 @@ pub async fn delete_biometric_profile(
 
     let photo_path: Option<String> = if let Some(cid) = connection_id {
         conn.query_row(
-            "SELECT clean_photo_path FROM biometric_vault WHERE user_login = ?1 AND connection_id = ?2",
+            "SELECT clean_photo_path FROM biometric_vault WHERE LOWER(user_login) = LOWER(?1) AND connection_id = ?2",
             rusqlite::params![trimmed_user, cid],
             |row| row.get(0),
-        ).unwrap_or(None)
+        )
+        .ok()
+        .flatten()
+        .or_else(|| {
+            conn.query_row(
+                "SELECT clean_photo_path FROM biometric_vault WHERE LOWER(user_login) = LOWER(?1) ORDER BY updated_at DESC LIMIT 1",
+                rusqlite::params![trimmed_user],
+                |row| row.get(0),
+            )
+            .unwrap_or(None)
+        })
     } else {
         conn.query_row(
-            "SELECT clean_photo_path FROM biometric_vault WHERE user_login = ?1",
+            "SELECT clean_photo_path FROM biometric_vault WHERE LOWER(user_login) = LOWER(?1) ORDER BY updated_at DESC LIMIT 1",
             rusqlite::params![trimmed_user],
             |row| row.get(0),
-        ).unwrap_or(None)
+        )
+        .unwrap_or(None)
     };
 
-    if let Some(cid) = connection_id {
+    let deleted = if let Some(cid) = connection_id {
         conn.execute(
-            "DELETE FROM biometric_vault WHERE user_login = ?1 AND connection_id = ?2",
+            "DELETE FROM biometric_vault WHERE LOWER(user_login) = LOWER(?1) AND connection_id = ?2",
             rusqlite::params![trimmed_user, cid],
         )
+        .map_err(|e| e.to_string())?
     } else {
+        0
+    };
+
+    if deleted == 0 {
         conn.execute(
-            "DELETE FROM biometric_vault WHERE user_login = ?1",
+            "DELETE FROM biometric_vault WHERE LOWER(user_login) = LOWER(?1)",
             rusqlite::params![trimmed_user],
         )
+        .map_err(|e| e.to_string())?;
     }
-    .map_err(|e| e.to_string())?;
 
     // Borrar foto si existe
     if let Some(path_str) = photo_path {
@@ -545,7 +700,7 @@ pub async fn get_all_biometric_profiles(
 
     let mut stmt = conn
         .prepare(
-            "SELECT user_login, connection_id, connection_hash, ip_address, port, is_face_enabled, clean_photo_path, created_at, updated_at
+            "SELECT user_login, connection_id, connection_hash, ip_address, port, is_face_enabled, clean_photo_path, created_at, updated_at, face_template
              FROM biometric_vault ORDER BY updated_at DESC",
         )
         .map_err(|e| e.to_string())?;
@@ -561,6 +716,10 @@ pub async fn get_all_biometric_profiles(
             let photo_path: Option<String> = row.get(6).unwrap_or(None);
             let created_at: String = row.get(7).unwrap_or_default();
             let updated_at: String = row.get(8).unwrap_or_default();
+            let tmpl_json: String = row.get(9).unwrap_or_default();
+            let template_version = serde_json::from_str::<FaceTemplateData>(&tmpl_json)
+                .map(|d| d.version)
+                .unwrap_or(1);
 
             Ok(BiometricProfile {
                 user_login: u_login,
@@ -569,6 +728,7 @@ pub async fn get_all_biometric_profiles(
                 ip_address: ip,
                 port: p,
                 is_face_enabled: is_enabled,
+                template_version,
                 clean_photo_path: photo_path,
                 clean_photo_base64: None,
                 created_at,
@@ -599,16 +759,27 @@ pub async fn get_biometric_clean_photo(
 
     let photo_path: Option<String> = if let Some(cid) = connection_id {
         conn.query_row(
-            "SELECT clean_photo_path FROM biometric_vault WHERE user_login = ?1 AND connection_id = ?2",
+            "SELECT clean_photo_path FROM biometric_vault WHERE LOWER(user_login) = LOWER(?1) AND connection_id = ?2",
             rusqlite::params![trimmed_user, cid],
             |row| row.get(0),
-        ).unwrap_or(None)
+        )
+        .ok()
+        .flatten()
+        .or_else(|| {
+            conn.query_row(
+                "SELECT clean_photo_path FROM biometric_vault WHERE LOWER(user_login) = LOWER(?1) ORDER BY updated_at DESC LIMIT 1",
+                rusqlite::params![trimmed_user],
+                |row| row.get(0),
+            )
+            .unwrap_or(None)
+        })
     } else {
         conn.query_row(
-            "SELECT clean_photo_path FROM biometric_vault WHERE user_login = ?1",
+            "SELECT clean_photo_path FROM biometric_vault WHERE LOWER(user_login) = LOWER(?1) ORDER BY updated_at DESC LIMIT 1",
             rusqlite::params![trimmed_user],
             |row| row.get(0),
-        ).unwrap_or(None)
+        )
+        .unwrap_or(None)
     };
 
     if let Some(path_str) = photo_path {
@@ -621,6 +792,45 @@ pub async fn get_biometric_clean_photo(
     }
 
     Ok(None)
+}
+
+/// Migra una plantilla biométrica heredada (v1/v2) a v3 conservando credenciales cifradas y foto limpia
+#[tauri::command]
+pub async fn migrate_biometric_template(
+    state: State<'_, DbState>,
+    user_login: String,
+    face_template: String,
+    connection_id: Option<i64>,
+) -> Result<bool, String> {
+    let trimmed_user = user_login.trim().to_string();
+    let parsed: FaceTemplateData = serde_json::from_str(&face_template)
+        .map_err(|_| "Plantilla biométrica inválida para migración".to_string())?;
+
+    if parsed.version < 3 || parsed.vectors.iter().all(|v| v.len() != 128) {
+        return Err("La plantilla de migración debe ser v3 con descriptores 128-D válidos".into());
+    }
+
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    let mut updated = if let Some(cid) = connection_id {
+        conn.execute(
+            "UPDATE biometric_vault SET face_template = ?1, updated_at = CURRENT_TIMESTAMP WHERE LOWER(user_login) = LOWER(?2) AND connection_id = ?3",
+            rusqlite::params![face_template, trimmed_user, cid],
+        )
+        .map_err(|e| e.to_string())?
+    } else {
+        0
+    };
+
+    if updated == 0 {
+        updated = conn
+            .execute(
+                "UPDATE biometric_vault SET face_template = ?1, updated_at = CURRENT_TIMESTAMP WHERE LOWER(user_login) = LOWER(?2)",
+                rusqlite::params![face_template, trimmed_user],
+            )
+            .map_err(|e| e.to_string())?;
+    }
+
+    Ok(updated > 0)
 }
 
 /// Limpia por completo la tabla de búnker biométrico en SQLite

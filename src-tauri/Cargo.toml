@@ -54,7 +54,12 @@ tauri-plugin-process = "2.3.1"
 chacha20poly1305 = "0.10"
 zeroize = { version = "1.8", features = ["derive"] }
 thiserror = "1"
-sandra_crypt_passwd = { path = "../../sandra_crypt_passwd" }
+# Bóveda vendorizada dentro del proyecto SDC (origen: rust/sandra_crypt_passwd v1.0.0).
+# Se compila como librería estática en el binario; no requiere binario externo.
+sandra_crypt_passwd = { path = "crates/sandra_crypt_passwd" }
+
+[workspace]
+members = ["crates/sandra_crypt_passwd"]
 
 # Enable lopdf features explicitly to support encryption if needed, though 0.32 usually has base encryption.
 # However, errors suggest 'encrypt' method and type are missing. 
