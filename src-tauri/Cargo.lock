@@ -5025,19 +5025,33 @@ name = "sandra_crypt_passwd"
 version = "1.0.0"
 dependencies = [
  "argon2",
+ "base64 0.22.1",
  "chacha20poly1305",
+ "chrono",
  "clap",
+ "crc32fast",
+ "flate2",
+ "glob",
  "hex",
+ "hkdf",
  "hmac",
+ "image 0.24.9",
+ "lopdf",
+ "png 0.18.1",
  "rand 0.8.6",
+ "regex",
  "rpassword",
  "rusqlite",
  "rustyline",
  "serde",
  "serde_json",
  "sha2",
+ "tar",
  "thiserror 1.0.69",
+ "uuid",
+ "walkdir",
  "zeroize",
+ "zstd",
 ]
 
 [[package]]

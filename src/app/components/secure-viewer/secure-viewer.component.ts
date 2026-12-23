@@ -1110,19 +1110,29 @@ export class SecureViewerComponent {
         this.appState.setGlobalLoading(true, 'Empaquetando en bóveda segura...');
 
         try {
-            // 1. Get Active Connection Base URL
+            // 1. Get Active Connection Base URL & Security Headers
             let baseUrl = 'https://127.0.0.1';
+            let connIp = '127.0.0.1';
+            let connPort = 443;
+            let connHash = '';
+            let connJwt: string | null = localStorage.getItem('token');
             try {
                 const storedConn = localStorage.getItem('active_connection');
+                let activeConn: any = null;
                 if (storedConn) {
-                    const conn = JSON.parse(storedConn);
-                    if (conn && conn.url) baseUrl = conn.url;
+                    activeConn = JSON.parse(storedConn);
                 } else {
                     const connections = await invoke<any[]>('get_connections');
-                    if (connections && connections.length > 0 && connections[0].url) {
-                        baseUrl = connections[0].url;
+                    if (connections && connections.length > 0) {
+                        activeConn = connections.find(c => c.is_connected) || connections[0];
                     }
-                    console.log("Connections:", connections);
+                }
+                if (activeConn) {
+                    connIp = activeConn.ip_address || connIp;
+                    connPort = Number(activeConn.port || connPort);
+                    connHash = activeConn.hash || '';
+                    connJwt = activeConn.jwt || connJwt;
+                    baseUrl = activeConn.url || `https://${connIp}:${connPort}`;
                 }
             } catch (e) {
                 console.warn("Could not determine active connection, using default", e);
@@ -1135,7 +1145,6 @@ export class SecureViewerComponent {
             const docType = 'PDF_Secure';
 
             const encryptUrl = `${baseUrl.replace(/\/$/, '')}/v1/api/makepdf/encrypt/${docId}/${docType}`;
-            console.log("Encryption Service URL:", encryptUrl);
 
             // 2. Read File from Disk
             const { readFile } = await import('@tauri-apps/plugin-fs');
@@ -1148,10 +1157,17 @@ export class SecureViewerComponent {
             if (this.encryptionData.pin) formData.append('pin', this.encryptionData.pin);
             if (this.encryptionData.watermark) formData.append('watermark', this.encryptionData.watermark);
 
-            // 4. Send Request (Authorization usually handled by cookies or global interceptors if configured)
-            // If LoggerService intercepts, ensure it doesn't block FormData.
+            // 4. Attach mandatory Sandra v1/api/* security headers (X-Device-Context, X-Timestamp, Web-API-key)
+            const sandraHeaders = await invoke<Record<string, string>>('get_sandra_api_headers', {
+                ip: connIp,
+                port: connPort,
+                hash: connHash,
+                tempAuthToken: connJwt || null
+            });
+
             const response = await fetch(encryptUrl, {
                 method: 'POST',
+                headers: sandraHeaders,
                 body: formData
             });
 

@@ -206,7 +206,7 @@
                {{ getJsonElementCount(selectedLog.details.response_body) }} elementos
              </span>
              <button class="icon-btn-small" (click)="copyToClipboard(selectedLog.details.response_body, 'res')" title="Copiar JSON">
-              <i class="fas fa-check" style="color: #16a34a" *ngIf="copyState['res']"></i>
+              <i class="fas fa-check copy-ok-icon" *ngIf="copyState['res']"></i>
               <span *ngIf="copyState['res']" class="copy-text">Copiado</span>
               <i class="far fa-copy" *ngIf="!copyState['res']"></i>
              </button>
@@ -218,40 +218,80 @@
   </div>
 </div>
 
-<!-- Modal Confirmar Guardado (Estilo Moderno/Actividad) -->
-<div class="modern-modal-overlay" *ngIf="showSaveConfirmModal">
-  <div class="modern-modal confirm-modal">
-    <div class="icon-header-avatar blue">
+<!-- Modal Guardar Registros (Suavizado y Modernizado) -->
+<div class="sdc-modal-overlay" *ngIf="showSaveConfirmModal" (click)="cancelSaveLogs()">
+  <div class="sdc-modal-card" (click)="$event.stopPropagation()">
+    <div class="sdc-modal-orb tone-info">
+      <span class="sdc-orb-ring"></span>
       <i class="fas fa-database"></i>
     </div>
-    <div class="confirm-content">
-      <h3 class="confirm-title">Guardar Registros</h3>
-      <p class="confirm-desc">Hemos detectado {{ unsavedLogsCount }} registros de red o consola en esta sesión.</p>
-      <p class="confirm-desc">¿Deseas almacenar el registro de conexiones en Inspector Central de forma permanente?</p>
 
-      <div class="action-row">
-        <button class="btn-cancel red" (click)="cancelSaveLogs()">Cancelar</button>
-        <button class="btn-confirm gray" (click)="confirmSaveLogs()">Guardar en BD</button>
+    <button type="button" class="sdc-modal-close" (click)="cancelSaveLogs()" title="Cerrar">
+      <i class="fas fa-times"></i>
+    </button>
+
+    <h3 class="sdc-modal-title">Guardar Registros</h3>
+    <p class="sdc-modal-subtitle">
+      ¿Desea almacenar de forma permanente los eventos capturados en esta sesión dentro del Inspector Central?
+    </p>
+
+    <div class="sdc-modal-summary">
+      <div class="sdc-summary-row">
+        <span class="sdc-summary-label"><i class="fas fa-layer-group"></i> Eventos en memoria</span>
+        <code class="sdc-summary-code">{{ unsavedLogsCount }} pendientes</code>
       </div>
+      <div class="sdc-summary-row">
+        <span class="sdc-summary-label"><i class="fas fa-hard-drive"></i> Destino</span>
+        <span class="sdc-summary-val">Inspector Central · SQLite</span>
+      </div>
+    </div>
+
+    <div class="sdc-modal-actions">
+      <button type="button" class="sdc-btn-emerald" (click)="confirmSaveLogs()">
+        <i class="fas fa-floppy-disk"></i> Guardar en BD
+      </button>
+      <button type="button" class="sdc-btn-ghost" (click)="cancelSaveLogs()">
+        Cancelar
+      </button>
     </div>
   </div>
 </div>
 
-<!-- Modal Cierre con Registros Volátiles (Estilo Moderno/Actividad) -->
-<div class="modern-modal-overlay" *ngIf="showCloseConfirmModal">
-  <div class="modern-modal confirm-modal">
-    <div class="icon-header-avatar blue">
+<!-- Modal Registro de Actividad al Cerrar (Suavizado y Modernizado) -->
+<div class="sdc-modal-overlay" *ngIf="showCloseConfirmModal" (click)="showCloseConfirmModal = false">
+  <div class="sdc-modal-card" (click)="$event.stopPropagation()">
+    <div class="sdc-modal-orb tone-emerald">
+      <span class="sdc-orb-ring"></span>
       <i class="fas fa-network-wired"></i>
     </div>
-    <div class="confirm-content">
-      <h3 class="confirm-title">Registro de Actividad</h3>
-      <p class="confirm-desc">Hemos detectado tráfico de red en esta sesión.</p>
-      <p class="confirm-desc">¿Deseas guardar el registro de conexiones antes de cerrar la pestaña?</p>
 
-      <div class="action-row space-even">
-        <button class="btn-cancel red" (click)="proceedCloseInspector(true)">Guardar log y cerrar</button>
-        <button class="btn-confirm gray" (click)="proceedCloseInspector(false)">Cerrar sin guardar</button>
+    <button type="button" class="sdc-modal-close" (click)="showCloseConfirmModal = false" title="Permanecer">
+      <i class="fas fa-times"></i>
+    </button>
+
+    <h3 class="sdc-modal-title">Registro de Actividad</h3>
+    <p class="sdc-modal-subtitle">
+      Se ha detectado tráfico de red y eventos de consola activos. Elija cómo desea finalizar la sesión del inspector.
+    </p>
+
+    <div class="sdc-modal-summary">
+      <div class="sdc-summary-row">
+        <span class="sdc-summary-label"><i class="fas fa-satellite-dish"></i> Peticiones de red</span>
+        <code class="sdc-summary-code">{{ inspectorNetworkLogs.length }} trazas</code>
       </div>
+      <div class="sdc-summary-row">
+        <span class="sdc-summary-label"><i class="fas fa-terminal"></i> Eventos sin guardar</span>
+        <span class="sdc-summary-val">{{ unsavedLogsCount }} registros</span>
+      </div>
+    </div>
+
+    <div class="sdc-modal-actions">
+      <button type="button" class="sdc-btn-emerald" (click)="proceedCloseInspector(true)">
+        <i class="fas fa-floppy-disk"></i> Guardar y cerrar
+      </button>
+      <button type="button" class="sdc-btn-ghost" (click)="proceedCloseInspector(false)">
+        Cerrar sin guardar
+      </button>
     </div>
   </div>
 </div>

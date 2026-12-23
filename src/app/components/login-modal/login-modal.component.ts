@@ -13,13 +13,23 @@ import { CommonModule } from "@angular/common";
 import { FormsModule } from "@angular/forms";
 import { invoke } from "@tauri-apps/api/core";
 import { UtilsService } from "../../core/services/utils.service";
-import { ISandraJwtPayload } from "../../core/models/security.model";
-import { BiometricsService, BiometricProfile, FaceTemplateData } from "../../core/services/biometrics.service";
+import {
+  ISandraChallengeModel,
+  ISandraJwtPayload,
+  SandraLoginEndpointMode,
+} from "../../core/models/security.model";
+import {
+  BiometricsService,
+  BiometricProfile,
+  FaceTemplateData,
+} from "../../core/services/biometrics.service";
+import { SandraChallengeService } from "../../core/services/sandra-challenge.service";
+import { ChallengeBoxComponent } from "../challenge-box/challenge-box.component";
 
 @Component({
   selector: "app-login-modal",
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, ChallengeBoxComponent],
   templateUrl: "./login-modal.component.html",
   styleUrls: ["./login-modal.component.css"],
 })
@@ -37,6 +47,10 @@ export class LoginModalComponent implements OnInit, OnDestroy {
   @Output() onLoginSuccess = new EventEmitter<string>();
   @Output() onConnectionSelect = new EventEmitter<any>();
 
+  @ViewChild("otp0") otp0!: ElementRef;
+  @ViewChild("faceVideo") faceVideo!: ElementRef<HTMLVideoElement>;
+  @ViewChild(ChallengeBoxComponent) challengeBox?: ChallengeBoxComponent;
+
   showModal: boolean = true;
   isHidden: boolean = true;
   showTotpSection: boolean = false;
@@ -50,57 +64,91 @@ export class LoginModalComponent implements OnInit, OnDestroy {
   isOtpInvalid: boolean = false;
   errorMessage: string = "";
 
-  // The login token (temp) before TOTP is completed
+  // Token temporal previo a verificación TOTP 2FA
   tempToken: string = "";
 
-  // --- MODO FACE ID (Reconocimiento Facial Local) ---
+  // --- RETO CAPTCHA SANDRA SERVER (`captcha/challenge` + `captcha/verify`) ---
+  activeChallengeModel: ISandraChallengeModel | null = null;
+  pendingBiometricCredentials: { username: string; password: string } | null = null;
+
+  // --- MODO RECONOCIMIENTO FACIAL LIGERO ---
   isFaceIdAvailable: boolean = false;
   isFaceIdActive: boolean = false;
-  faceScanStatus: string = "Posicione su rostro frente a la cámara";
+  faceScanStatus: string = "Ubique su rostro dentro del visor";
   faceScanAligned: boolean = false;
   isFaceUnrecognized: boolean = false;
   isVoiceGreetingActive: boolean = false;
-  voiceGreetingText: string = "Bienvenidos a la Plataforma de Sandra Desktop Container, estamos para servirle.";
+  voiceGreetingText: string = "Identidad confirmada. Bienvenido a Sandra Desktop.";
   faceProfileFound: BiometricProfile | null = null;
   biometricProfiles: BiometricProfile[] = [];
+
   private faceScanInterval: any = null;
   private unrecognizedStreak: number = 0;
-  private consecutiveMatchCount: number = 0;
-  private readonly REQUIRED_CONSECUTIVE_MATCHES: number = 2;
+  private readonly REQUIRED_CONSECUTIVE_FRAMES: number = 2;
+  private candidateDescriptors: number[][] = [];
 
-  // --- VIDA ACTIVA (ANTI-FOTOGRAFÍA / ANTI-SPOOFING) ---
+  // --- PRUEBA DE PRESENCIA ACTIVA (ANTI-SPOOFING) ---
   livenessChallenge: "blink" | "turn_left" | "turn_right" = "blink";
   livenessPassed: boolean = false;
-  livenessPrompt: string = "Parpadee suavemente para confirmar vida activa";
+  livenessPrompt: string = "Parpadee suavemente para confirmar presencia";
   private sawEyesClosed: boolean = false;
   private prevLumaGrid?: Float32Array;
   private staticFrameStreak: number = 0;
-  private verifiedSessionVectors: number[][] = [];
-
-  @ViewChild("otp0") otp0!: ElementRef;
-  @ViewChild("faceVideo") faceVideo!: ElementRef<HTMLVideoElement>;
 
   constructor(
     private utils: UtilsService,
     private biometricsService: BiometricsService,
-    private cdr: ChangeDetectorRef
+    private challengeService: SandraChallengeService,
+    private cdr: ChangeDetectorRef,
   ) {}
 
   async ngOnInit() {
     this.showModal = true;
-    // Precargar modelos neuronales en paralelo sin bloquear la UI
-    this.biometricsService.loadModels().catch(() => {});
 
     if (!this.connections || this.connections.length === 0) {
       this.showConnectionSelector = false;
     }
 
-    // Comprobar si hay perfiles biométricos en el Búnker SQLite
     await this.checkBiometricProfiles();
   }
 
   ngOnDestroy() {
     this.stopFaceIdScan();
+  }
+
+  get activeConnectionHash(): string {
+    const conn = this.getActiveConnectionObject();
+    if (conn?.hash) return conn.hash;
+    try {
+      const cfg = localStorage.getItem("sdc_ui_config");
+      if (cfg) {
+        return JSON.parse(cfg)?.connection_hash || "";
+      }
+    } catch {}
+    return "";
+  }
+
+  get activeConnectionName(): string {
+    const conn = this.getActiveConnectionObject();
+    return conn?.name || "Sandra Server";
+  }
+
+  onChallengeVerified(model: ISandraChallengeModel) {
+    this.activeChallengeModel = model;
+    this.errorMessage = "";
+    this.cdr.detectChanges();
+
+    // Si la biometría facial ya desbloqueó credenciales y esperaba el reto, continuar de inmediato
+    if (this.pendingBiometricCredentials && !this.loading && !this.verifying) {
+      const creds = this.pendingBiometricCredentials;
+      this.pendingBiometricCredentials = null;
+      this.completeBiometricLoginTransition(creds.username, creds.password);
+    }
+  }
+
+  onChallengeCleared() {
+    this.activeChallengeModel = null;
+    this.cdr.detectChanges();
   }
 
   async checkBiometricProfiles(targetConn?: any) {
@@ -123,8 +171,7 @@ export class LoginModalComponent implements OnInit, OnDestroy {
         return;
       }
 
-      // Buscar perfil asociado a la conexión seleccionada con cascada inteligente de coincidencias
-      let matchingProfile: BiometricProfile | null =
+      const matchingProfile: BiometricProfile | null =
         activeProfiles.find((p) => {
           if (connId && p.connection_id && Number(p.connection_id) === Number(connId)) return true;
           if (connHash && p.connection_hash && p.connection_hash === connHash) return true;
@@ -136,7 +183,6 @@ export class LoginModalComponent implements OnInit, OnDestroy {
           }
           return false;
         }) ||
-        // Fallback: perfiles globales registrados cuando aún no había connection_id asignado
         activeProfiles.find((p) => !p.connection_id && (!p.ip_address || p.ip_address === connIp)) ||
         null;
 
@@ -145,7 +191,9 @@ export class LoginModalComponent implements OnInit, OnDestroy {
         this.faceProfileFound = matchingProfile;
         this.usuario = matchingProfile.user_login;
 
-        // Cargar avatar limpio en segundo plano si no viene incluido en el listado general
+        // Solo precargar rastreo ligero (~270 KB) cuando realmente existe perfil facial
+        this.biometricsService.loadTrackingModels().catch(() => {});
+
         if (!matchingProfile.clean_photo_base64) {
           this.biometricsService
             .getBiometricCleanPhoto(matchingProfile.user_login, matchingProfile.connection_id)
@@ -168,7 +216,7 @@ export class LoginModalComponent implements OnInit, OnDestroy {
         this.toggleFaceIdMode(false);
       }
     } catch (e) {
-      console.error("Error al consultar perfiles biométricos para login:", e);
+      console.error("Error al consultar perfiles biométricos:", e);
       this.isFaceIdAvailable = false;
       this.faceProfileFound = null;
       this.toggleFaceIdMode(false);
@@ -181,7 +229,7 @@ export class LoginModalComponent implements OnInit, OnDestroy {
       const match = this.connections.find(
         (c) =>
           c.ip_address === this.ipAddress &&
-          Number(c.port) === Number(this.port)
+          Number(c.port) === Number(this.port),
       );
       if (match) return match;
     }
@@ -189,13 +237,14 @@ export class LoginModalComponent implements OnInit, OnDestroy {
     if (storedConn) {
       try {
         return JSON.parse(storedConn);
-      } catch (e) {}
+      } catch {}
     }
     return null;
   }
 
   toggleFaceIdMode(active: boolean) {
     this.isFaceIdActive = active;
+    this.pendingBiometricCredentials = null;
     this.errorMessage = "";
     this.cdr.detectChanges();
 
@@ -218,14 +267,14 @@ export class LoginModalComponent implements OnInit, OnDestroy {
     this.sawEyesClosed = false;
     this.prevLumaGrid = undefined;
     this.staticFrameStreak = 0;
-    this.verifiedSessionVectors = [];
+    this.candidateDescriptors = [];
 
     if (this.livenessChallenge === "blink") {
-      this.livenessPrompt = "Desafío: Parpadee suavemente";
+      this.livenessPrompt = "Parpadee suavemente para confirmar presencia";
     } else if (this.livenessChallenge === "turn_left") {
-      this.livenessPrompt = "Desafío: Gire levemente a la IZQUIERDA";
+      this.livenessPrompt = "Gire levemente hacia la izquierda";
     } else {
-      this.livenessPrompt = "Desafío: Gire levemente a la DERECHA";
+      this.livenessPrompt = "Gire levemente hacia la derecha";
     }
   }
 
@@ -253,19 +302,23 @@ export class LoginModalComponent implements OnInit, OnDestroy {
         this.livenessPassed = true;
       }
     }
+
+    if (this.livenessPassed) {
+      // Cargar modelo 128-D justo al superar prueba de presencia
+      this.biometricsService.loadRecognitionModel().catch(() => {});
+    }
   }
 
   async startFaceIdScan() {
     this.stopFaceIdScan();
     this.resetLivenessChallenge();
-    this.faceScanStatus = "Iniciando cámara...";
+    this.faceScanStatus = "Activando cámara segura...";
     this.faceScanAligned = false;
     this.cdr.detectChanges();
 
-    // Esperar a que Angular renderice el ViewChild del elemento video
     let attempts = 0;
     while ((!this.faceVideo || !this.faceVideo.nativeElement) && attempts < 15) {
-      await new Promise((resolve) => setTimeout(resolve, 60));
+      await new Promise((resolve) => setTimeout(resolve, 50));
       attempts++;
     }
 
@@ -277,38 +330,54 @@ export class LoginModalComponent implements OnInit, OnDestroy {
 
         let isScanningFrame = false;
         this.faceScanInterval = setInterval(async () => {
-          if (!this.faceVideo || !this.faceVideo.nativeElement || !this.isFaceIdActive || isScanningFrame) return;
+          if (
+            !this.faceVideo ||
+            !this.faceVideo.nativeElement ||
+            !this.isFaceIdActive ||
+            isScanningFrame ||
+            !!this.pendingBiometricCredentials
+          ) {
+            return;
+          }
           isScanningFrame = true;
           try {
             const videoEl = this.faceVideo.nativeElement;
 
-            // Rastreo rápido previo para detectar parpadeo o giro en tiempo real sin latencia
+            // FASE A (Ultraligera): Mientras no se complete la prueba de vida, solo ejecutar landmarks (~8ms)
+            // Cero ejecuciones de ResNet-34 y cero invocaciones Argon2 en Rust.
             if (!this.livenessPassed) {
               const fastPose = await this.biometricsService.detectFacePoseOnly(videoEl);
-              if (fastPose.detected) {
+              this.faceScanAligned = fastPose.detected;
+
+              if (!fastPose.detected) {
+                this.faceScanStatus = fastPose.message || "Ubique su rostro dentro del visor";
+              } else {
                 this.evaluateLivenessProgress(fastPose);
+                this.faceScanStatus = this.livenessPassed
+                  ? "Presencia confirmada. Verificando identidad..."
+                  : this.livenessPrompt;
               }
+              this.cdr.detectChanges();
+              return;
             }
 
+            // FASE B: Prueba de presencia superada -> extraer descriptor 128-D y validar consistencia
             const scan = await this.biometricsService.extractFaceDescriptor(videoEl, false);
             this.faceScanAligned = scan.detected;
 
             if (!scan.detected) {
-              this.consecutiveMatchCount = 0;
+              this.candidateDescriptors = [];
               this.prevLumaGrid = undefined;
               if (scan.message) {
                 this.faceScanStatus = scan.message;
               }
             } else {
-              this.evaluateLivenessProgress(scan);
-
-              // Control anti-foto estática: verificar micro-variación natural entre cuadros
               if (this.prevLumaGrid && scan.lumaGrid) {
                 const delta = this.biometricsService.computeFrameMotionDelta(
                   this.prevLumaGrid,
                   scan.lumaGrid,
                 );
-                if (delta < 0.35) {
+                if (delta < 0.30) {
                   this.staticFrameStreak++;
                 } else {
                   this.staticFrameStreak = 0;
@@ -316,31 +385,30 @@ export class LoginModalComponent implements OnInit, OnDestroy {
               }
               this.prevLumaGrid = scan.lumaGrid;
 
-              if (this.staticFrameStreak >= 8 && !this.livenessPassed) {
-                this.consecutiveMatchCount = 0;
-                this.faceScanStatus = "Imagen estática detectada. Realice el desafío en vivo.";
-              } else if (scan.vector.length === 128 && scan.score >= 65 && !this.loading && !this.verifying) {
-                await this.attemptFaceUnlock(scan.vector);
-              } else if (scan.score < 65) {
-                this.consecutiveMatchCount = 0;
-                this.faceScanStatus = "Enfoque su rostro con mayor claridad...";
+              if (this.staticFrameStreak >= 8) {
+                this.candidateDescriptors = [];
+                this.resetLivenessChallenge();
+                this.faceScanStatus = "Imagen fija detectada. Repita la prueba en vivo.";
+              } else if (scan.vector.length === 128 && scan.score >= 60 && !this.loading && !this.verifying) {
+                await this.collectAndVerifyDescriptor(scan.vector);
+              } else {
+                this.faceScanStatus = "Enfoque su rostro frente a la cámara...";
               }
             }
             this.cdr.detectChanges();
           } catch (err) {
             console.error("[FaceID] Error en análisis facial:", err);
-            this.consecutiveMatchCount = 0;
+            this.candidateDescriptors = [];
           } finally {
             isScanningFrame = false;
           }
-        }, 125);
+        }, 180);
       } else {
-        console.warn("[FaceID] No se encontró el elemento video en el DOM");
         this.toggleFaceIdMode(false);
       }
     } catch (err: any) {
       console.error("[FaceID] Error iniciando cámara:", err);
-      this.faceScanStatus = "Cámara no disponible. Use contraseña manual.";
+      this.faceScanStatus = "Cámara no disponible. Ingrese con su contraseña.";
       this.toggleFaceIdMode(false);
     }
   }
@@ -350,23 +418,50 @@ export class LoginModalComponent implements OnInit, OnDestroy {
       clearInterval(this.faceScanInterval);
       this.faceScanInterval = null;
     }
-    this.consecutiveMatchCount = 0;
+    this.candidateDescriptors = [];
     this.prevLumaGrid = undefined;
     this.staticFrameStreak = 0;
     this.biometricsService.stopCamera();
   }
 
-  async attemptFaceUnlock(probeVector: number[]) {
+  /**
+   * Acumula 2 descriptores 128-D consistentes en memoria antes de invocar `verify_and_unlock_vault`
+   * en Rust una única vez (evitando múltiples derivaciones Argon2).
+   */
+  private async collectAndVerifyDescriptor(probeVector: number[]) {
     if (this.loading || this.verifying || this.isVoiceGreetingActive) return;
+
+    if (this.candidateDescriptors.length > 0) {
+      const dist = this.biometricsService.euclideanDistance(
+        this.candidateDescriptors[0],
+        probeVector,
+      );
+      if (dist > 0.45) {
+        this.candidateDescriptors = [probeVector];
+        this.faceScanStatus = "Estabilizando lectura facial...";
+        return;
+      }
+    }
+
+    this.candidateDescriptors.push(probeVector);
+
+    if (this.candidateDescriptors.length < this.REQUIRED_CONSECUTIVE_FRAMES) {
+      this.faceScanStatus = "Confirmando rasgos biométricos...";
+      return;
+    }
+
+    const averaged =
+      this.biometricsService.computeCentroidVector(this.candidateDescriptors) ||
+      probeVector;
+    this.candidateDescriptors = [];
 
     try {
       const probeTemplate: FaceTemplateData = {
-        vectors: [probeVector],
+        vectors: [averaged],
         version: 3,
       };
 
       const currentConn = this.getActiveConnectionObject();
-      // Priorizar el connection_id exacto del perfil biométrico encontrado para evitar falsos "no registrado"
       const connId =
         this.faceProfileFound?.connection_id !== undefined
           ? this.faceProfileFound.connection_id
@@ -374,116 +469,95 @@ export class LoginModalComponent implements OnInit, OnDestroy {
 
       const targetUsers = this.faceProfileFound
         ? [this.faceProfileFound.user_login]
-        : Array.from(new Set(this.biometricProfiles.filter((p) => p.is_face_enabled).map((p) => p.user_login)));
+        : Array.from(
+            new Set(
+              this.biometricProfiles
+                .filter((p) => p.is_face_enabled)
+                .map((p) => p.user_login),
+            ),
+          );
 
-      let matchedCredentials: any = null;
+      let matchedCredentials: { username: string; password: string } | null = null;
 
       for (const targetUser of targetUsers) {
         try {
-          const credentials = await this.biometricsService.verifyAndUnlockVault(targetUser, probeTemplate, connId);
+          const credentials = await this.biometricsService.verifyAndUnlockVault(
+            targetUser,
+            probeTemplate,
+            connId,
+          );
           if (credentials && credentials.username && credentials.password) {
             matchedCredentials = credentials;
             break;
           }
-        } catch (e) {
-          // No coincide con este perfil biométrico
+        } catch {
+          // Continuar con siguiente perfil si hubiera más de uno
         }
       }
 
       if (matchedCredentials) {
-        // Guardar muestras limpias consistentes para migración automática de perfiles heredados
-        if (
-          this.verifiedSessionVectors.length === 0 ||
-          this.biometricsService.euclideanDistance(this.verifiedSessionVectors[0], probeVector) <= 0.46
-        ) {
-          if (this.verifiedSessionVectors.length < 4) {
-            this.verifiedSessionVectors.push(probeVector);
-          }
-        }
-
-        this.consecutiveMatchCount++;
         this.unrecognizedStreak = 0;
         this.isFaceUnrecognized = false;
 
-        if (!this.livenessPassed) {
-          this.faceScanStatus = `Rostro verificado. ${this.livenessPrompt}`;
-          this.cdr.detectChanges();
-          return;
-        }
-
-        if (this.consecutiveMatchCount < this.REQUIRED_CONSECUTIVE_MATCHES) {
-          this.faceScanStatus = `Confirmando identidad (${this.consecutiveMatchCount}/${this.REQUIRED_CONSECUTIVE_MATCHES})...`;
-          this.cdr.detectChanges();
-          return;
-        }
-
-        // ¡Identidad y vida activa verificadas! Migrar plantilla heredada a v3 si corresponde
-        if (
-          this.faceProfileFound &&
-          (this.faceProfileFound.template_version ?? 1) < 3 &&
-          this.verifiedSessionVectors.length >= 2
-        ) {
-          const centroid = this.biometricsService.computeCentroidVector(this.verifiedSessionVectors);
-          const upgradedVectors = centroid
-            ? [centroid, ...this.verifiedSessionVectors]
-            : [...this.verifiedSessionVectors];
-          this.biometricsService
-            .migrateBiometricTemplate(
-              matchedCredentials.username,
-              { vectors: upgradedVectors, version: 3 },
-              connId,
-            )
-            .catch(() => {});
-        }
-
-        // Detener cámara e iniciar autenticación inmediata en paralelo con el saludo de voz
+        // Detener cámara inmediatamente para liberar recursos
         this.stopFaceIdScan();
-        this.consecutiveMatchCount = 0;
-        this.usuario = matchedCredentials.username;
-        this.clave = matchedCredentials.password;
-        this.isFaceIdActive = false;
-        this.isVoiceGreetingActive = true;
-        this.faceScanStatus = `¡Identidad Verificada (${matchedCredentials.username})!`;
-        this.voiceGreetingText = "Bienvenidos a la Plataforma de Sandra Desktop Container, estamos para servirle.";
-        this.cdr.detectChanges();
 
-        // Saludo de voz asíncrono (NO bloquea la petición HTTP de login)
-        this.biometricsService.speakWelcome(this.voiceGreetingText);
-
-        await this.login();
-        if (!this.verified) {
-          // Si requiere TOTP o falló el login remoto, liberar vista inmediatamente
-          this.isVoiceGreetingActive = false;
+        // Si el usuario aún no ha verificado el reto Captcha Sandra, conservar credenciales desbloqueadas
+        // y solicitar que marque el control de verificación para enviar el objeto modelo completo.
+        if (!this.activeChallengeModel) {
+          this.pendingBiometricCredentials = matchedCredentials;
+          this.faceScanStatus = "Identidad confirmada. Complete el reto de seguridad inferior.";
           this.cdr.detectChanges();
+          return;
         }
-        return;
+
+        this.completeBiometricLoginTransition(
+          matchedCredentials.username,
+          matchedCredentials.password,
+        );
       } else {
-        // Al menor fallo o no coincidencia, reiniciamos el contador consecutivo
-        this.consecutiveMatchCount = 0;
-        this.verifiedSessionVectors = [];
         this.unrecognizedStreak++;
-        if (this.unrecognizedStreak >= 3) {
+        if (this.unrecognizedStreak >= 2) {
           this.isFaceUnrecognized = true;
-          this.faceScanStatus = "Persona no reconocida. Acceso denegado.";
+          this.faceScanStatus = "Rostro no registrado en este perfil.";
           this.cdr.detectChanges();
 
           setTimeout(() => {
-            if (this.isFaceIdActive && !this.isVoiceGreetingActive) {
+            if (this.isFaceIdActive && !this.isVoiceGreetingActive && !this.pendingBiometricCredentials) {
               this.isFaceUnrecognized = false;
               this.unrecognizedStreak = 0;
-              this.faceScanStatus = this.livenessPassed ? "Analizando facciones..." : this.livenessPrompt;
+              this.faceScanStatus = "Ubique su rostro frente a la cámara";
               this.cdr.detectChanges();
             }
           }, 1500);
         }
       }
-    } catch (err: any) {
-      this.consecutiveMatchCount = 0;
+    } catch {
+      this.candidateDescriptors = [];
+    }
+  }
+
+  private async completeBiometricLoginTransition(username: string, password: string) {
+    this.usuario = username;
+    this.clave = password;
+    this.isFaceIdActive = false;
+    this.isVoiceGreetingActive = true;
+    this.voiceGreetingText = "Identidad confirmada. Bienvenido a Sandra Desktop.";
+    this.cdr.detectChanges();
+
+    this.biometricsService.speakWelcome(this.voiceGreetingText);
+
+    await this.login();
+    if (!this.verified) {
+      this.isVoiceGreetingActive = false;
+      this.cdr.detectChanges();
     }
   }
 
   backToConnectionSelector() {
     this.stopFaceIdScan();
+    this.pendingBiometricCredentials = null;
+    this.activeChallengeModel = null;
     this.showConnectionSelector = true;
     this.errorMessage = "";
     this.showTotpSection = false;
@@ -497,6 +571,8 @@ export class LoginModalComponent implements OnInit, OnDestroy {
   async selectConnection(conn: any) {
     this.ipAddress = conn.ip_address;
     this.port = Number(conn.port);
+    this.activeChallengeModel = null;
+    this.pendingBiometricCredentials = null;
     if (conn.username) {
       this.usuario = conn.username;
     }
@@ -505,7 +581,6 @@ export class LoginModalComponent implements OnInit, OnDestroy {
     if (this.requireLogin) {
       this.showConnectionSelector = false;
       this.cdr.detectChanges();
-      // Verificar si la conexión seleccionada tiene biometría facial activa
       await this.checkBiometricProfiles(conn);
     } else {
       this.closeModal();
@@ -515,44 +590,75 @@ export class LoginModalComponent implements OnInit, OnDestroy {
   async login() {
     if (!this.usuario || !this.clave) return;
 
+    if (!this.activeChallengeModel) {
+      this.showErrorToast("Complete primero el reto de verificación Sandra.");
+      return;
+    }
+
     this.loading = true;
     this.verifying = true;
     this.verified = false;
     this.errorMessage = "";
 
     try {
-      const endpoint = "v1/api/wusuario/loginPC";
-
-      let currentHash = localStorage.getItem("sdc_ui_config")
-        ? JSON.parse(localStorage.getItem("sdc_ui_config")!).connection_hash
-        : "";
+      let currentHash = this.activeConnectionHash;
       if (!currentHash) {
         currentHash = await invoke("get_hash_preview", {
           accountName: this.usuario,
         });
       }
 
-      const payload = {
-        Nombre: this.usuario,
-        Clave: this.clave,
-      };
+      // Payload canónico con los atributos requeridos para login, loginV2 y loginPC
+      const payload = this.challengeService.buildLoginPayload(
+        this.usuario,
+        this.clave,
+        this.activeChallengeModel,
+      );
 
-      const response: any = await invoke("api_post_request", {
-        ip: this.ipAddress,
-        port: this.port,
-        endpoint,
-        payload,
-        hash: currentHash,
-        tempAuthToken: null,
-      });
+      const configuredMode = this.challengeService.getConfiguredLoginMode();
+      const candidateModes: SandraLoginEndpointMode[] = [
+        configuredMode,
+        "loginPC",
+        "loginV2",
+        "login",
+      ].filter((v, idx, arr) => arr.indexOf(v) === idx) as SandraLoginEndpointMode[];
 
-      if (response && response.token !== "") {
+      let response: any = null;
+      let lastError: any = null;
+
+      for (const mode of candidateModes) {
+        const endpoint = this.challengeService.resolveLoginEndpoint(mode);
+        try {
+          response = await invoke("api_post_request", {
+            ip: this.ipAddress,
+            port: this.port,
+            endpoint,
+            payload,
+            hash: currentHash,
+            tempAuthToken: null,
+          });
+          lastError = null;
+          break;
+        } catch (err: any) {
+          lastError = err;
+          const errStr = typeof err === "string" ? err : err?.message || "";
+          // Solo hacer fallback a loginV2 / login si el endpoint no existe (404/405)
+          if (!errStr.includes("HTTP Error 404") && !errStr.includes("HTTP Error 405")) {
+            break;
+          }
+        }
+      }
+
+      if (lastError) {
+        throw lastError;
+      }
+
+      if (response && response.token) {
         const token = response.token;
-        // Decodificar el JWT para verificar si requiere 2FA (TOTP)
         let totpRequired = false;
         try {
-          const payload: ISandraJwtPayload = this.utils.decodeJwt(token);
-          const usuarioData = payload?.Usuario;
+          const decoded: ISandraJwtPayload = this.utils.decodeJwt(token);
+          const usuarioData = decoded?.Usuario;
           if (
             usuarioData &&
             usuarioData.token &&
@@ -566,7 +672,6 @@ export class LoginModalComponent implements OnInit, OnDestroy {
         }
 
         if (totpRequired) {
-          // Requiere 2FA: Mostrar pantalla de código TOTP dinámico
           this.tempToken = token;
           this.verifying = false;
           this.loading = false;
@@ -575,18 +680,22 @@ export class LoginModalComponent implements OnInit, OnDestroy {
             if (this.otp0) this.otp0.nativeElement.focus();
           }, 100);
         } else {
-          // Acceso exitoso directo
           this.handleSuccess(token);
         }
       } else {
-        throw new Error(response.message || "Error en inicio de sesión");
+        throw new Error(response?.msj || response?.message || "No fue posible iniciar la sesión.");
       }
     } catch (err: any) {
       this.verifying = false;
       this.loading = false;
+      // Al fallar un intento de login, invalidar el reto usado para evitar rechazo por replay
+      this.activeChallengeModel = null;
+      if (this.challengeBox) {
+        this.challengeBox.reset();
+      }
       const msg = this.extractErrorMessage(
         err,
-        "Error de autenticación. Verifique credenciales e IP/Puerto.",
+        "Credenciales o verificación rechazadas. Valide usuario, contraseña y reto.",
       );
       this.showErrorToast(msg);
     }
@@ -598,18 +707,24 @@ export class LoginModalComponent implements OnInit, OnDestroy {
         const match = err.match(/\{.*\}/);
         if (match) {
           const parsed = JSON.parse(match[0]);
-          if (parsed && parsed.msj) return parsed.msj;
+          if (parsed && (parsed.msj || parsed.message || parsed.error)) {
+            return parsed.msj || parsed.message || parsed.error;
+          }
         }
-      } catch (e) {}
+      } catch {}
     }
     return fallbackStr;
   }
 
   showErrorToast(msg: string) {
     this.errorMessage = msg;
+    this.cdr.detectChanges();
     setTimeout(() => {
-      this.errorMessage = "";
-    }, 4000);
+      if (this.errorMessage === msg) {
+        this.errorMessage = "";
+        this.cdr.detectChanges();
+      }
+    }, 4500);
   }
 
   async Continuar() {
@@ -625,10 +740,7 @@ export class LoginModalComponent implements OnInit, OnDestroy {
     try {
       const endpoint = "v1/api/wusuario/vtotpPC";
 
-      let currentHash = localStorage.getItem("sdc_ui_config")
-        ? JSON.parse(localStorage.getItem("sdc_ui_config")!).connection_hash ||
-          ""
-        : "";
+      let currentHash = this.activeConnectionHash;
       if (!currentHash) {
         currentHash = await invoke("get_hash_preview", {
           accountName: this.usuario,
@@ -660,7 +772,7 @@ export class LoginModalComponent implements OnInit, OnDestroy {
       this.loading = false;
       const msg = this.extractErrorMessage(
         err,
-        "El código dinámico ingresado es incorrecto o expiró.",
+        "El código dinámico es incorrecto o ha expirado.",
       );
       this.showErrorToast(msg);
       setTimeout(() => (this.isOtpInvalid = false), 800);
@@ -671,7 +783,6 @@ export class LoginModalComponent implements OnInit, OnDestroy {
     this.verified = true;
     this.loading = false;
 
-    // Almacenar token según configuración
     if (this.storageTarget === "localStorage") {
       localStorage.setItem(this.variableName, token);
     } else {
@@ -699,7 +810,6 @@ export class LoginModalComponent implements OnInit, OnDestroy {
       console.warn("[Login] Error decodificando payload JWT en handleSuccess", e);
     }
 
-    // Sincronizar JWT en SQLite ANTES de notificar a AppComponent para que el WebSocket pueda emitir su ticket
     try {
       await invoke("update_connection_auth", {
         ip: this.ipAddress,
@@ -710,15 +820,12 @@ export class LoginModalComponent implements OnInit, OnDestroy {
       console.error("Error syncing auth to DB:", err);
     }
 
-    // Actualizar dirección MAC en segundo plano sin bloquear el cierre ágil del modal
     void (async () => {
       try {
         const stats: any = await invoke("get_system_telemetry");
         const macAddress = stats.mac_address || "00:00:00:00:00:00";
 
-        let currentHash = localStorage.getItem("sdc_ui_config")
-          ? JSON.parse(localStorage.getItem("sdc_ui_config")!).connection_hash
-          : "";
+        let currentHash = this.activeConnectionHash;
         if (!currentHash) {
           currentHash = await invoke("get_hash_preview", {
             accountName: this.usuario,
@@ -753,6 +860,7 @@ export class LoginModalComponent implements OnInit, OnDestroy {
 
   closeModal() {
     this.stopFaceIdScan();
+    this.pendingBiometricCredentials = null;
     this.showModal = false;
     this.onClose.emit();
   }
@@ -763,7 +871,6 @@ export class LoginModalComponent implements OnInit, OnDestroy {
     this.otpCode = "";
   }
 
-  /* OTP Input Logic */
   onInput(event: Event, nextInput: HTMLInputElement | null) {
     const input = event.target as HTMLInputElement;
     if (input.value && nextInput) {

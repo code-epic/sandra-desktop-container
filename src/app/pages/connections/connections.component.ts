@@ -14,6 +14,8 @@ import { SdcService } from "../../core/services/sdc.service";
 import { SnapService } from "../../core/services/snap.service";
 import { SecurityService } from "../../core/services/security.service";
 import { AudioService } from "../../core/services/audio.service";
+import { ISandraChallengeModel } from "../../core/models/security.model";
+import { ChallengeBoxComponent } from "../../components/challenge-box/challenge-box.component";
 
 interface Connection {
   id?: number;
@@ -33,7 +35,7 @@ interface Connection {
 @Component({
   selector: "app-connections",
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, ChallengeBoxComponent],
   templateUrl: "./connections.component.html",
   styleUrls: ["./connections.component.css"],
 })
@@ -66,6 +68,11 @@ export class ConnectionsComponente implements OnInit, OnDestroy {
   showModal: boolean = false;
   connProgress: number = 0;
   connStatusMsg: string = "";
+
+  // Challenge Gate Modal (Validación de Conexión v1/api/captcha/*)
+  showChallengeGateModal: boolean = false;
+  verifiedConnectionChallenge: ISandraChallengeModel | null = null;
+  isExecutingConnect: boolean = false;
 
   // Confetti Modal
   showWelcomeModal: boolean = false;
@@ -441,19 +448,44 @@ export class ConnectionsComponente implements OnInit, OnDestroy {
 
   // --- Connect/Disconnect Action ---
   async connect() {
-    // Toggle Logic based on SPECIFIC connection status
     if (this.form.is_connected) {
       await this.disconnect();
       return;
     }
 
-    // "Probar Conexión" imply explicit intent.
-    // If verifyStatus is error, warn but allow? Or block?
-    // User complaint: "sale automaticamente error y no es cierto"
-    // So we will ALLOW correct attempt even if verify failed (maybe ICMP blocked but WSS open).
-
-    // Warn if empty
     if (!this.form.ip_address) return;
+
+    // Abrir compuerta de validación de reto Sandra Server (captcha/challenge + captcha/verify)
+    this.verifiedConnectionChallenge = null;
+    this.isExecutingConnect = false;
+    this.showChallengeGateModal = true;
+    this.cdr.detectChanges();
+  }
+
+  onConnectionChallengeVerified(model: ISandraChallengeModel) {
+    this.verifiedConnectionChallenge = model;
+    this.audioService.playSound("success");
+    this.cdr.detectChanges();
+  }
+
+  onConnectionChallengeCleared() {
+    this.verifiedConnectionChallenge = null;
+    this.cdr.detectChanges();
+  }
+
+  closeChallengeGateModal() {
+    this.showChallengeGateModal = false;
+    this.verifiedConnectionChallenge = null;
+    this.isExecutingConnect = false;
+  }
+
+  async proceedVerifiedConnect() {
+    if (!this.form.ip_address || !this.verifiedConnectionChallenge || this.isExecutingConnect) {
+      return;
+    }
+
+    this.isExecutingConnect = true;
+    this.showChallengeGateModal = false;
 
     try {
       this.connectionState = "connecting";
@@ -465,7 +497,11 @@ export class ConnectionsComponente implements OnInit, OnDestroy {
           const uiCfg = JSON.parse(localStorage.getItem("sdc_ui_config") || "{}");
           const varName = uiCfg?.access?.jwtVariableName || "token";
           const target = uiCfg?.access?.jwtStorage === "sessionStorage" ? sessionStorage : localStorage;
-          currentJwt = target.getItem(varName) || localStorage.getItem("token") || sessionStorage.getItem("token") || undefined;
+          currentJwt =
+            target.getItem(varName) ||
+            localStorage.getItem("token") ||
+            sessionStorage.getItem("token") ||
+            undefined;
         } catch {}
       }
 
@@ -479,6 +515,9 @@ export class ConnectionsComponente implements OnInit, OnDestroy {
       this.connStatusMsg = "Error al iniciar: " + err;
       this.showModal = true;
       setTimeout(() => (this.showModal = false), 2500);
+    } finally {
+      this.isExecutingConnect = false;
+      this.verifiedConnectionChallenge = null;
     }
   }
 

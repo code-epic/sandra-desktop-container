@@ -5,7 +5,8 @@ use tauri::AppHandle;
 
 use super::auditor::{emit_network_log, NetworkEventDetails, NetworkEventPayload};
 use super::utils::{
-    apply_sandra_iframe_headers, apply_sandra_upstream_headers, is_blocked_upstream_response_header,
+    apply_sandra_iframe_headers, apply_sandra_upstream_headers, apply_sandra_v1_api_headers,
+    is_blocked_upstream_response_header,
 };
 
 static BYPASS_CLIENTS: OnceLock<Mutex<HashMap<String, reqwest::blocking::Client>>> =
@@ -108,6 +109,7 @@ pub fn proxy_bypass_url(
     }
 
     req = apply_sandra_upstream_headers(req, remote_url, app_id);
+    req = apply_sandra_v1_api_headers(req, app_handle, remote_url, None, None, &mut audit);
 
     // Body exacto
     let body = request.body().clone();

@@ -24,7 +24,7 @@
       <!-- STEP 1 & 2: CAMERA AND SCANNING -->
       <div *ngIf="currentStep === 'camera' || currentStep === 'scanning'" class="scanner-step-wrapper">
         <h3 class="step-title">
-          {{ currentStep === 'camera' ? 'Registro Facial Biométrico' : 'Escaneando Facciones...' }}
+          {{ currentStep === 'camera' ? 'Registro Biométrico Ligero' : 'Capturando Rasgos Faciales' }}
         </h3>
         <p class="step-subtitle">{{ scanInstruction }}</p>
 
@@ -43,10 +43,7 @@
             <div class="corner bottom-left"></div>
             <div class="corner bottom-right"></div>
 
-            <!-- Multi-Angle Radar Compass Dots (FaceID Experience) -->
-            <div class="radar-dot dot-up" [class.completed]="completedAngles.up" [class.active]="currentAngleStep === 3" *ngIf="currentStep === 'scanning'">
-              <i class="fas" [ngClass]="completedAngles.up ? 'fa-check' : 'fa-arrow-up'"></i>
-            </div>
+            <!-- 3-Angle Radar Compass Dots -->
             <div class="radar-dot dot-left" [class.completed]="completedAngles.left" [class.active]="currentAngleStep === 1" *ngIf="currentStep === 'scanning'">
               <i class="fas" [ngClass]="completedAngles.left ? 'fa-check' : 'fa-arrow-left'"></i>
             </div>
@@ -72,34 +69,30 @@
             <div class="angle-timer-fill" [style.width.%]="currentAngleProgress"></div>
           </div>
           <span class="angle-timer-text">
-            <i class="fas fa-camera"></i> Capturando toma {{ currentAngleStep + 1 }} de 4 ({{ currentAngleProgress }}%)
+            <i class="fas fa-camera"></i> Toma {{ (currentAngleStep < 3 ? currentAngleStep + 1 : 3) }} de 3 ({{ currentAngleProgress }}%)
           </span>
         </div>
 
-        <!-- Angle Badge Steps (FaceID style checklist) -->
-        <div class="angle-steps-grid" *ngIf="currentStep === 'scanning'">
+        <!-- 3-Step Checklist -->
+        <div class="angle-steps-grid three-cols" *ngIf="currentStep === 'scanning'">
           <div class="angle-pill" [class.done]="completedAngles.center" [class.current]="currentAngleStep === 0">
             <i class="fas" [ngClass]="completedAngles.center ? 'fa-circle-check text-success' : 'fa-eye'"></i>
-            <span>1. Frontal + Parpadeo</span>
+            <span>1. Frente y parpadeo</span>
           </div>
           <div class="angle-pill" [class.done]="completedAngles.left" [class.current]="currentAngleStep === 1">
-            <i class="fas" [ngClass]="completedAngles.left ? 'fa-circle-check text-success' : 'fa-arrow-turn-left'"></i>
-            <span>2. Izquierda</span>
+            <i class="fas" [ngClass]="completedAngles.left ? 'fa-circle-check text-success' : 'fa-arrow-left'"></i>
+            <span>2. Giro izquierdo</span>
           </div>
           <div class="angle-pill" [class.done]="completedAngles.right" [class.current]="currentAngleStep === 2">
-            <i class="fas" [ngClass]="completedAngles.right ? 'fa-circle-check text-success' : 'fa-arrow-turn-right'"></i>
-            <span>3. Derecha</span>
-          </div>
-          <div class="angle-pill" [class.done]="completedAngles.up" [class.current]="currentAngleStep === 3">
-            <i class="fas" [ngClass]="completedAngles.up ? 'fa-circle-check text-success' : 'fa-arrow-up'"></i>
-            <span>4. Arriba</span>
+            <i class="fas" [ngClass]="completedAngles.right ? 'fa-circle-check text-success' : 'fa-arrow-right'"></i>
+            <span>3. Giro derecho</span>
           </div>
         </div>
 
         <!-- Progress Bar for Multi-Angle Scan -->
         <div class="scan-progress-bar-container" *ngIf="currentStep === 'scanning'">
           <div class="progress-info">
-            <span>Progreso Total del Modelo</span>
+            <span>Progreso del Perfil Facial</span>
             <span class="percentage">{{ scanProgress }}%</span>
           </div>
           <div class="progress-track">
@@ -117,7 +110,7 @@
             *ngIf="currentStep === 'camera'"
             [disabled]="!isFaceAligned"
             (click)="startScanningProcess()">
-            <i class="fas fa-camera"></i> Iniciar Escaneo Biométrico
+            <i class="fas fa-camera"></i> Iniciar Registro Facial
           </button>
         </div>
       </div>
@@ -130,16 +123,16 @@
           </div>
         </div>
 
-        <h3 class="step-title">Sellar Búnker de Seguridad</h3>
+        <h3 class="step-title">Vincular Credenciales al Búnker</h3>
         <p class="step-subtitle">
-          Ingrese sus credenciales de acceso para cifrarlas de forma segura con su perfil facial.
+          Sus credenciales se cifrarán localmente con AES-256-GCM asociadas a este perfil facial.
         </p>
 
         <!-- Multi-Photo Biometric Model Ensemble Preview -->
         <div class="biometric-model-ensemble-card">
           <div class="ensemble-header">
             <i class="fas fa-cubes-stacked text-success"></i>
-            <span>Modelo Biométrico Ensamblado (4 Ángulos)</span>
+            <span>Plantilla Biométrica Verificada (3 Tomas)</span>
           </div>
           <div class="ensemble-photos-row">
             <div class="ensemble-photo-col" *ngIf="anglePhotos.center || cleanPhotoBase64">
@@ -153,10 +146,6 @@
             <div class="ensemble-photo-col" *ngIf="anglePhotos.right">
               <img [src]="anglePhotos.right" alt="Derecha" class="ensemble-img" />
               <span class="ensemble-label"><i class="fas fa-check"></i> Derecha</span>
-            </div>
-            <div class="ensemble-photo-col" *ngIf="anglePhotos.up">
-              <img [src]="anglePhotos.up" alt="Arriba" class="ensemble-img" />
-              <span class="ensemble-label"><i class="fas fa-check"></i> Inclinado</span>
             </div>
           </div>
         </div>

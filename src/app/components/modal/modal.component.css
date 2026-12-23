@@ -1,0 +1,20 @@
+.base-modal-card {
+  width: 100%;
+}
+
+.base-modal-loading {
+  padding: 6px 0 8px;
+}
+
+.base-progress-track {
+  margin-top: 14px;
+  height: 6px;
+}
+
+.base-modal-content {
+  width: 100%;
+}
+
+.base-modal-projected {
+  text-align: left;
+}

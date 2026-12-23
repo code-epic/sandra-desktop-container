@@ -7,7 +7,7 @@ use tauri::{AppHandle, Manager};
 
 use super::auditor::{emit_network_log, NetworkEventDetails, NetworkEventPayload};
 use super::utils::{
-    apply_sandra_iframe_headers, apply_sandra_upstream_headers,
+    apply_sandra_iframe_headers, apply_sandra_upstream_headers, apply_sandra_v1_api_headers,
     is_blocked_upstream_response_header,
 };
 
@@ -134,6 +134,14 @@ pub fn proxy_to_remote(
     let target_origin = format!("https://{}:{}", remote_ip, remote_port);
     req_builder = req_builder.header("Origin", &target_origin);
     req_builder = apply_sandra_upstream_headers(req_builder, &remote_url, app_id_for_audit);
+    req_builder = apply_sandra_v1_api_headers(
+        req_builder,
+        app_handle,
+        &remote_url,
+        conn.hash.as_deref(),
+        conn.jwt.as_deref(),
+        &mut audit_headers,
+    );
 
     let body_bytes = request.body().clone();
     if !body_bytes.is_empty() {

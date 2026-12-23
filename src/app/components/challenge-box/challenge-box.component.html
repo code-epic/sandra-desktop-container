@@ -1,0 +1,75 @@
+<div class="sdc-challenge-shell"
+  [class.is-compact]="compact"
+  [class.is-verified]="state === 'verified'"
+  [class.is-error]="state === 'error'"
+  [class.is-busy]="state === 'fetching' || state === 'verifying'"
+  [class.is-prompt]="state === 'prompt'">
+
+  <div class="sdc-challenge-main" (click)="onTriggerCheck()" role="button" tabindex="0"
+    (keydown.enter)="onTriggerCheck()" (keydown.space)="onTriggerCheck()">
+
+    <!-- Indicador interactivo tipo checkbox / escudo -->
+    <div class="sdc-challenge-check"
+      [class.checked]="state === 'verified'"
+      [class.loading]="state === 'fetching' || state === 'verifying'"
+      [class.failed]="state === 'error'">
+      <i class="fas fa-circle-notch fa-spin" *ngIf="state === 'fetching' || state === 'verifying'"></i>
+      <i class="fas fa-check" *ngIf="state === 'verified'"></i>
+      <i class="fas fa-exclamation" *ngIf="state === 'error'"></i>
+      <span class="sdc-check-box-idle" *ngIf="state === 'idle' || state === 'prompt'"></span>
+    </div>
+
+    <!-- Texto de estado -->
+    <div class="sdc-challenge-copy">
+      <div class="sdc-challenge-title">
+        {{ state === 'verified' ? 'Verificación Completada' : label }}
+      </div>
+      <div class="sdc-challenge-sub" *ngIf="state !== 'error'">
+        {{ statusText }}
+      </div>
+      <div class="sdc-challenge-err" *ngIf="state === 'error'">
+        {{ errorText }}
+      </div>
+    </div>
+
+    <!-- Sello Sandra Shield / Botón Refrescar -->
+    <div class="sdc-challenge-brand">
+      <button type="button" class="sdc-challenge-refresh"
+        *ngIf="state === 'verified' || state === 'error' || state === 'prompt'"
+        (click)="refreshChallenge($event)"
+        title="Renovar reto de seguridad">
+        <i class="fas fa-rotate"></i>
+      </button>
+      <div class="sdc-challenge-seal" *ngIf="state === 'idle' || state === 'fetching' || state === 'verifying'">
+        <i class="fas fa-shield-halved"></i>
+        <span>SDC</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Panel expandible si Sandra Server solicita código visual o pregunta -->
+  <div class="sdc-challenge-prompt-panel" *ngIf="state === 'prompt' && parsedChallenge" (click)="$event.stopPropagation()">
+    <div class="sdc-challenge-visual" *ngIf="parsedChallenge.visualImageSrc">
+      <img [src]="parsedChallenge.visualImageSrc" alt="Reto de seguridad Sandra" class="sdc-challenge-img" />
+    </div>
+    <div class="sdc-challenge-question" *ngIf="parsedChallenge.questionPrompt">
+      <i class="fas fa-key"></i>
+      <span>{{ parsedChallenge.questionPrompt }}</span>
+    </div>
+    <div class="sdc-challenge-input-row">
+      <input type="text"
+        class="sdc-challenge-input"
+        [(ngModel)]="userInputAnswer"
+        (keydown.enter)="submitUserPromptAnswer()"
+        placeholder="Respuesta del reto"
+        autocomplete="off"
+        spellcheck="false" />
+      <button type="button"
+        class="sdc-challenge-submit"
+        [disabled]="!userInputAnswer.trim()"
+        (click)="submitUserPromptAnswer()">
+        Validar
+      </button>
+    </div>
+  </div>
+</div>

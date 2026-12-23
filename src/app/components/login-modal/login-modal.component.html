@@ -1,282 +1,285 @@
-<!-- Modal Login (Elegante y Unificado) -->
-<div class="modal-overlay" *ngIf="showModal" (keydown.escape)="closeModal()">
+<div class="login-modal-overlay" *ngIf="showModal" (keydown.escape)="closeModal()">
 
-    <!-- Toast de Error Independiente -->
-    <div class="internal-toast error-toast fade-in" *ngIf="errorMessage"
-        style="position: absolute; top: 40px; left: 50%; transform: translateX(-50%); background: #ffebee; color: #d32f2f; padding: 12px 24px; border-radius: 8px; font-weight: 600; font-size: 0.95rem; z-index: 99999; box-shadow: 0 4px 15px rgba(239, 83, 80, 0.2); display: flex; align-items: center; gap: 8px; width: max-content; max-width: 90%; border: 1px solid #ffcdd2;">
-        <i class="fas fa-exclamation-triangle"></i>
-        {{ errorMessage }}
+  <div class="login-modal-card">
+
+    <!-- Insignia flotante animada (Estilo unificado suave) -->
+    <div class="login-floating-orb"
+      [class.tone-info]="!verified && !isFaceUnrecognized && !isVoiceGreetingActive"
+      [class.tone-success]="verified || isVoiceGreetingActive || !!pendingBiometricCredentials"
+      [class.tone-danger]="isFaceUnrecognized">
+      <span class="login-orb-ring"></span>
+      <i class="fas fa-network-wired" *ngIf="showConnectionSelector"></i>
+      <i class="fas fa-volume-high" *ngIf="!showConnectionSelector && isVoiceGreetingActive"></i>
+      <i class="fas" *ngIf="!showConnectionSelector && !isVoiceGreetingActive && isFaceIdActive && !showTotpSection"
+        [class.fa-triangle-exclamation]="isFaceUnrecognized"
+        [class.fa-circle-check]="!!pendingBiometricCredentials && !isFaceUnrecognized"
+        [class.fa-face-viewfinder]="!isFaceUnrecognized && !pendingBiometricCredentials"></i>
+      <i class="fas" *ngIf="!showConnectionSelector && !isVoiceGreetingActive && !isFaceIdActive && !showTotpSection"
+        [class.fa-fingerprint]="!verifying"
+        [class.fa-circle-notch]="verifying && !verified"
+        [class.fa-spin]="verifying && !verified"
+        [class.fa-check]="verified"></i>
+      <i class="fas fa-mobile-screen-button" *ngIf="!showConnectionSelector && showTotpSection"></i>
     </div>
 
-    <div class="modal-card activity-modal fade-in-up" style="max-width: 450px;">
-        <div class="modal-body-clean">
+    <button type="button" class="login-close-x" (click)="closeModal()" title="Cerrar">
+      <i class="fas fa-times"></i>
+    </button>
 
-            <!-- STEP 1: SELECT CONNECTION -->
-            <ng-container *ngIf="showConnectionSelector">
-                <div class="modal-visual-header info-header" style="justify-content: center;">
-                    <div class="icon-pulse-wrapper info-pulse">
-                        <i class="fas fa-network-wired"></i>
-                    </div>
-                </div>
-                <h3 class="modal-title-clean" style="text-align: center;">Seleccionar Conexión</h3>
-                <p class="modal-msg-clean" style="text-align: center;">
-                    Seleccione el perfil de red para iniciar la sesión.
-                </p>
+    <!-- Banner integrado de alerta (cero estilos inline) -->
+    <div class="login-inline-alert" *ngIf="errorMessage">
+      <i class="fas fa-triangle-exclamation"></i>
+      <span>{{ errorMessage }}</span>
+    </div>
 
-                <div class="connection-list"
-                    style="padding: 0 20px 20px 20px; max-height: 250px; overflow-y: auto; text-align: left;">
-                    <div *ngFor="let conn of connections" (click)="selectConnection(conn)"
-                        style="padding: 15px; border: 1px solid #e2e8f0; border-radius: 12px; margin-bottom: 10px; cursor: pointer; transition: all 0.2s; background: #f8fafc; display: flex; align-items: center; gap: 15px;">
-                        <i class="fas fa-server" style="color: #64748b; font-size: 1.2rem;"></i>
-                        <div style="flex: 1;">
-                            <div style="font-weight: 600; color: #1e293b; font-size: 0.95rem;">{{ conn.name }}</div>
-                            <div style="font-size: 0.8rem; color: #64748b;">{{ conn.ip_address }}:{{ conn.port }}</div>
-                        </div>
-                        <i class="fas fa-chevron-right" style="color: #cbd5e1;"></i>
-                    </div>
-                </div>
+    <!-- PASO 1: SELECCIONAR CONEXIÓN (Modernizado y fluido) -->
+    <ng-container *ngIf="showConnectionSelector">
+      <div class="login-step-body">
+        <h3 class="login-title">Seleccionar Conexión</h3>
+        <p class="login-subtitle">
+          Elija el servidor de destino para establecer su sesión segura.
+        </p>
 
-                <div class="modal-actions-spread" style="margin-top: 10px; padding: 0 20px 20px 20px;">
-                    <button type="button" class="btn-modal-cancel" (click)="closeModal()"
-                        style="width: 100%; padding: 10px 20px; font-size: 0.9rem; border-radius: 10px;">
-                        Cancelar
-                    </button>
-                </div>
-            </ng-container>
-
-            <!-- STEP 2: LOGIN OR TOTP -->
-            <ng-container *ngIf="!showConnectionSelector">
-
-                <!-- VOICE GREETING & AUDIO WAVE ANIMATION (Bienvenida por Voz Femenina) -->
-                <ng-container *ngIf="isVoiceGreetingActive">
-                    <div class="modal-visual-header success-header" style="margin-bottom: 8px;">
-                        <div class="icon-pulse-wrapper success-pulse">
-                            <i class="fas fa-volume-high"></i>
-                        </div>
-                    </div>
-
-                    <h3 class="modal-title-clean text-success" style="margin-bottom: 4px;">
-                        ¡Acceso Biométrico Autorizado!
-                    </h3>
-                    <p class="modal-msg-clean" style="margin-bottom: 20px;">
-                        {{ voiceGreetingText }}
-                    </p>
-
-                    <!-- Speaking Audio Wave Visualizer Animation -->
-                    <div class="voice-assistant-card fade-in">
-                        <div class="voice-orb-halo">
-                            <i class="fas fa-microphone-lines"></i>
-                        </div>
-                        <div class="audio-wave-bars">
-                            <span class="bar bar-1"></span>
-                            <span class="bar bar-2"></span>
-                            <span class="bar bar-3"></span>
-                            <span class="bar bar-4"></span>
-                            <span class="bar bar-5"></span>
-                            <span class="bar bar-6"></span>
-                            <span class="bar bar-7"></span>
-                        </div>
-                        <div class="voice-status-text">
-                            <i class="fas fa-circle-notch fa-spin"></i>
-                            <span>Iniciando sesión segura...</span>
-                        </div>
-                    </div>
-                </ng-container>
-
-                <!-- FACE ID SCANNER MODE (Smartphone / FaceID Experience) -->
-                <ng-container *ngIf="isFaceIdActive && !showTotpSection && !verifying && !isVoiceGreetingActive">
-                    <div class="modal-visual-header info-header" style="margin-bottom: 8px;">
-                        <div class="faceid-badge-pill" [class.unrecognized-pill]="isFaceUnrecognized">
-                            <i class="fas" [ngClass]="isFaceUnrecognized ? 'fa-triangle-exclamation' : 'fa-face-viewfinder'"></i>
-                            <span>{{ isFaceUnrecognized ? 'NO RECONOCIDO' : 'RECONOCIMIENTO FACIAL' }}</span>
-                        </div>
-                    </div>
-
-                    <h3 class="modal-title-clean" style="margin-bottom: 4px;" [class.text-danger]="isFaceUnrecognized">
-                        {{ isFaceUnrecognized ? 'Persona No Reconocida' : 'Identificación Biométrica' }}
-                    </h3>
-                    <p class="modal-msg-clean" style="margin-bottom: 16px;" [class.text-danger-sub]="isFaceUnrecognized">
-                        {{ faceScanStatus }}
-                    </p>
-
-                    <!-- Face ID Viewfinder Oval -->
-                    <div class="faceid-scanner-box" [class.aligned]="faceScanAligned && !isFaceUnrecognized" [class.unrecognized]="isFaceUnrecognized">
-                        <video #faceVideo autoplay playsinline muted class="faceid-video"></video>
-                        <div class="faceid-laser-scanner" [class.laser-unrecognized]="isFaceUnrecognized"></div>
-                        <div class="faceid-corners"></div>
-                        <div class="faceid-avatar-target" *ngIf="faceProfileFound?.clean_photo_base64">
-                            <img [src]="faceProfileFound?.clean_photo_base64" alt="Usuario" class="faceid-target-avatar" />
-                        </div>
-                    </div>
-
-                    <!-- Active Liveness Challenge Pill -->
-                    <div class="liveness-challenge-pill" [class.passed]="livenessPassed">
-                        <i class="fas" [ngClass]="livenessPassed ? 'fa-shield-check' : (livenessChallenge === 'blink' ? 'fa-eye' : (livenessChallenge === 'turn_left' ? 'fa-arrow-left' : 'fa-arrow-right'))"></i>
-                        <span>{{ livenessPassed ? 'Vida activa verificada' : livenessPrompt }}</span>
-                    </div>
-
-                    <!-- Actions -->
-                    <div class="modal-actions-spread mt-20" style="padding: 0 40px;">
-                        <button type="button" class="btn-modal-cancel" (click)="toggleFaceIdMode(false)"
-                            style="flex: 1; padding: 10px 16px; font-size: 0.85rem; border-radius: 10px;">
-                            <i class="fas fa-key"></i> Usar Contraseña
-                        </button>
-                        <button type="button" class="btn-modal-cancel" (click)="closeModal()"
-                            style="padding: 10px 16px; font-size: 0.85rem; border-radius: 10px;">
-                            Cancelar
-                        </button>
-                    </div>
-
-                    <div class="change-connection-wrapper" *ngIf="connections && connections.length > 0" 
-                         style="text-align: center; margin-top: 15px; border-top: 1px dashed #e2e8f0; padding-top: 12px;">
-                        <a (click)="backToConnectionSelector()" 
-                           style="color: #2e7d32; cursor: pointer; font-size: 0.82rem; font-weight: 600; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;">
-                            <i class="fas fa-network-wired"></i> Cambiar de conexión
-                        </a>
-                    </div>
-                </ng-container>
-
-                <!-- MANUAL PASSWORD LOGIN MODE -->
-                <ng-container *ngIf="!isFaceIdActive && !showTotpSection && !isVoiceGreetingActive">
-                    <!-- Header Icon -->
-                    <div class="modal-visual-header info-header" *ngIf="!showTotpSection">
-                        <div class="icon-pulse-wrapper info-pulse" *ngIf="!verifying">
-                            <i class="fas fa-fingerprint"></i>
-                        </div>
-                        <!-- Verification / Success Pulse -->
-                        <div class="icon-pulse-wrapper" [class.info-pulse]="verifying && !verified"
-                            [class.success-pulse]="verified" *ngIf="verifying">
-                            <i class="fas" [class.fa-circle-notch]="verifying && !verified"
-                                [class.fa-spin]="verifying && !verified" [class.fa-check]="verified"></i>
-                        </div>
-                    </div>
-
-                    <h3 class="modal-title-clean" *ngIf="!showTotpSection" [class.text-success]="verified">
-                        <ng-container *ngIf="!verifying">Acceso Requerido</ng-container>
-                        <ng-container *ngIf="verifying && !verified">Autenticando...</ng-container>
-                        <ng-container *ngIf="verified">Acceso Autorizado</ng-container>
-                    </h3>
-
-                    <p class="modal-msg-clean" *ngIf="!showTotpSection && !verifying">
-                        Ingrese sus credenciales para habilitar la interfaz.
-                        <br><span class="sub-text">Conexión a {{ ipAddress }} : {{ port }}</span>
-                    </p>
-
-                    <ng-container *ngIf="!showTotpSection && !verifying">
-                        <form role="form" #form="ngForm" (ngSubmit)="login()" style="margin-top: 15px; padding: 0 50px;">
-                            <div class="input-group custom-input-group mb-4"
-                                style="padding: 10px 16px; border-radius: 12px;">
-                                <div class="input-group-prepend">
-                                    <span class="input-group-text"><i class="fas fa-user-shield"></i></span>
-                                </div>
-                                <input class="form-control" placeholder="Escriba su Usuario" name="usuario" type="text"
-                                    [(ngModel)]="usuario" required autocomplete="off"
-                                    autocapitalize="none" autocorrect="off" spellcheck="false"
-                                    style="width: 100%; border: none; background: transparent; outline: none; font-size: 0.95rem; box-shadow: none; padding: 0; text-transform: none !important;">
-                            </div>
-
-                            <div class="input-group custom-input-group mb-4"
-                                style="display: flex; padding: 10px 16px; border-radius: 12px; position: relative;">
-                                <div class="input-group-prepend">
-                                    <span class="input-group-text"><i class="fas fa-key"></i></span>
-                                </div>
-                                <input class="form-control" placeholder="Escriba su Contraseña" name="clave"
-                                    [type]="isHidden ? 'password' : 'text'" [(ngModel)]="clave" required
-                                    autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false"
-                                    style="flex: 1; border: none; background: transparent; outline: none; font-size: 0.95rem; box-shadow: none; padding: 0; padding-right: 35px; text-transform: none !important;">
-                                <div class="password-eye-icon cursor-pointer" (click)="isHidden = !isHidden"
-                                    style="position: absolute; right: 16px; display: flex; align-items: center; justify-content: center; height: 100%; top: 0; color: #64748b;">
-                                    <i class="fas" [class.fa-eye-slash]="isHidden" [class.fa-eye]="!isHidden"></i>
-                                </div>
-                            </div>
-
-                            <div class="modal-actions-spread" style="margin-top: 30px; padding: 0;">
-                                <button type="submit" class="btn-modal-acept" [disabled]="loading || !form.valid"
-                                    style="flex: 1; padding: 10px 20px; font-size: 0.9rem; border-radius: 10px;">
-                                    <span *ngIf="!loading">Ingresar</span>
-                                    <span *ngIf="loading"><i class="fas fa-spinner fa-spin"></i> Validando</span>
-                                </button>
-                                <button type="button" class="btn-modal-cancel" (click)="closeModal()"
-                                    style="flex: 1; padding: 10px 20px; font-size: 0.9rem; border-radius: 10px;">
-                                    Cancelar
-                                </button>
-                            </div>
-
-                            <!-- Botón de Reconocimiento Facial si está disponible -->
-                            <div class="faceid-trigger-row" *ngIf="isFaceIdAvailable" style="text-align: center; margin-top: 14px;">
-                                <button type="button" class="btn-trigger-faceid" (click)="toggleFaceIdMode(true)">
-                                    <i class="fas fa-face-viewfinder"></i> Iniciar con Reconocimiento Facial
-                                </button>
-                            </div>
-
-                            <div class="change-connection-wrapper" *ngIf="connections && connections.length > 0" 
-                                 style="text-align: center; margin-top: 16px; border-top: 1px dashed #e2e8f0; padding-top: 12px;">
-                                <a (click)="backToConnectionSelector()" 
-                                   style="color: #2e7d32; cursor: pointer; font-size: 0.85rem; font-weight: 600; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; transition: color 0.2s;">
-                                    <i class="fas fa-network-wired"></i> Cambiar de conexión
-                                </a>
-                            </div>
-                        </form>
-                    </ng-container>
-
-                    <!-- Loading Template -->
-                    <p class="modal-msg-clean" *ngIf="verifying && !showTotpSection">
-                        <span class="sub-text">Validando identidad en servidor y sincronizando...</span>
-                    </p>
-                </ng-container>
-
-                <!-- TOTP Block -->
-                <ng-container *ngIf="showTotpSection">
-                    <div class="modal-visual-header info-header">
-                        <div class="icon-pulse-wrapper info-pulse">
-                            <i class="fas fa-mobile-alt"></i>
-                        </div>
-                    </div>
-
-                    <h3 class="modal-title-clean">Verificación en 2 Pasos</h3>
-                    <p class="modal-msg-clean">
-                        Hemos detectado 2FA activo en su perfil.
-                        <br><span class="sub-text">Ingrese el código de acceso dinámico (TOTP).</span>
-                    </p>
-
-                    <div class="otp-container mt-4" [class.shake]="isOtpInvalid">
-                        <div class="otp-wrapper"
-                            style="display: flex; justify-content: center; gap: 12px; margin: 35px 0 25px 0;">
-                            <input #otp0 type="tel" class="otp-box" maxlength="1" (input)="onInput($event, otp1)"
-                                (keydown)="onKeydown($event, null)" (paste)="onPaste($event)">
-                            <input #otp1 type="tel" class="otp-box" maxlength="1" (input)="onInput($event, otp2)"
-                                (keydown)="onKeydown($event, otp0)">
-                            <input #otp2 type="tel" class="otp-box" maxlength="1" (input)="onInput($event, otp3)"
-                                (keydown)="onKeydown($event, otp1)">
-                            <span class="otp-divider"
-                                style="align-self: center; color: #9E9E9E; font-weight: bold; font-size: 1.5rem;">-</span>
-                            <input #otp3 type="tel" class="otp-box" maxlength="1" (input)="onInput($event, otp4)"
-                                (keydown)="onKeydown($event, otp2)">
-                            <input #otp4 type="tel" class="otp-box" maxlength="1" (input)="onInput($event, otp5)"
-                                (keydown)="onKeydown($event, otp3)">
-                            <input #otp5 type="tel" class="otp-box" maxlength="1" (input)="onInput($event, null)"
-                                (keydown)="onKeydown($event, otp4)">
-                        </div>
-                        <small *ngIf="isOtpInvalid" class="text-danger mt-2 d-block"
-                            style="text-align: center; color: #ef5350; font-weight: 600;">Código inválido o
-                            expirado</small>
-                    </div>
-
-                    <div class="modal-actions-spread" style="margin-top: 40px; padding: 0 50px;">
-                        <button class="btn-modal-confirm" (click)="Continuar()" [disabled]="loading"
-                            style="flex: 1; padding: 12px 20px; font-size: 1.05rem; border-radius: 10px;">
-                            <span *ngIf="loading"><i class="fas fa-spinner fa-spin"></i> Validando</span>
-                            <span *ngIf="!loading">Verificar</span>
-                        </button>
-                        <button class="btn-modal-cancel" (click)="goBackToLogin()" [disabled]="loading"
-                            style="flex: 1; padding: 12px 20px; font-size: 1.05rem; border-radius: 10px;">
-                            Volver
-                        </button>
-                    </div>
-                </ng-container>
-
-            </ng-container>
-
+        <div class="conn-selector-list">
+          <button type="button"
+            class="conn-selector-item"
+            *ngFor="let conn of connections"
+            (click)="selectConnection(conn)">
+            <div class="conn-item-icon" [class.is-live]="conn.is_connected">
+              <i class="fas fa-server"></i>
+            </div>
+            <div class="conn-item-meta">
+              <div class="conn-item-top">
+                <span class="conn-item-name">{{ conn.name }}</span>
+                <span class="conn-item-badge" *ngIf="conn.is_connected">Activo</span>
+              </div>
+              <code class="conn-item-host">{{ conn.ip_address }}:{{ conn.port }}</code>
+            </div>
+            <i class="fas fa-chevron-right conn-item-arrow"></i>
+          </button>
         </div>
-    </div>
+
+        <div class="login-actions-row">
+          <button type="button" class="btn-login-neutral full-width" (click)="closeModal()">
+            Cancelar
+          </button>
+        </div>
+      </div>
+    </ng-container>
+
+    <!-- PASO 2: AUTENTICACIÓN / FACE ID / RETO CHALLENGE / TOTP -->
+    <ng-container *ngIf="!showConnectionSelector">
+
+      <!-- SALUDO DE VOZ EJECUTIVO -->
+      <div class="login-step-body" *ngIf="isVoiceGreetingActive">
+        <h3 class="login-title text-emerald">Acceso Biométrico Autorizado</h3>
+        <p class="login-subtitle">{{ voiceGreetingText }}</p>
+
+        <div class="voice-assistant-card">
+          <div class="voice-orb-halo">
+            <i class="fas fa-microphone-lines"></i>
+          </div>
+          <div class="audio-wave-bars">
+            <span class="bar bar-1"></span>
+            <span class="bar bar-2"></span>
+            <span class="bar bar-3"></span>
+            <span class="bar bar-4"></span>
+            <span class="bar bar-5"></span>
+            <span class="bar bar-6"></span>
+            <span class="bar bar-7"></span>
+          </div>
+          <div class="voice-status-text">
+            <i class="fas fa-circle-notch fa-spin"></i>
+            <span>Sincronizando sesión con {{ activeConnectionName }}...</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- MODO RECONOCIMIENTO FACIAL LIGERO -->
+      <div class="login-step-body" *ngIf="isFaceIdActive && !showTotpSection && !verifying && !isVoiceGreetingActive">
+        <div class="faceid-header-pill"
+          [class.is-danger]="isFaceUnrecognized"
+          [class.is-ready]="!!pendingBiometricCredentials">
+          <i class="fas"
+            [class.fa-triangle-exclamation]="isFaceUnrecognized"
+            [class.fa-circle-check]="!!pendingBiometricCredentials && !isFaceUnrecognized"
+            [class.fa-face-viewfinder]="!isFaceUnrecognized && !pendingBiometricCredentials"></i>
+          <span>{{ isFaceUnrecognized ? 'NO REGISTRADO' : (pendingBiometricCredentials ? 'IDENTIDAD LISTA' : 'BIOMETRÍA LIGERA') }}</span>
+        </div>
+
+        <h3 class="login-title" [class.text-danger]="isFaceUnrecognized">
+          {{ isFaceUnrecognized ? 'Rostro No Reconocido' : 'Verificación Facial' }}
+        </h3>
+        <p class="login-subtitle" [class.text-danger-sub]="isFaceUnrecognized">
+          {{ faceScanStatus }}
+        </p>
+
+        <!-- Visor Óptico (oculto si ya desbloqueó credenciales y solo espera el reto) -->
+        <div class="faceid-scanner-box"
+          *ngIf="!pendingBiometricCredentials"
+          [class.aligned]="faceScanAligned && !isFaceUnrecognized"
+          [class.unrecognized]="isFaceUnrecognized">
+          <video #faceVideo autoplay playsinline muted class="faceid-video"></video>
+          <div class="faceid-laser-scanner" [class.laser-unrecognized]="isFaceUnrecognized"></div>
+          <div class="faceid-avatar-target" *ngIf="faceProfileFound?.clean_photo_base64">
+            <img [src]="faceProfileFound?.clean_photo_base64" alt="Perfil" class="faceid-target-avatar" />
+          </div>
+        </div>
+
+        <!-- Píldora de Presencia Activa -->
+        <div class="liveness-challenge-pill" [class.passed]="livenessPassed || !!pendingBiometricCredentials">
+          <i class="fas"
+            [class.fa-circle-check]="livenessPassed || !!pendingBiometricCredentials"
+            [class.fa-eye]="!livenessPassed && !pendingBiometricCredentials && livenessChallenge === 'blink'"
+            [class.fa-arrow-left]="!livenessPassed && !pendingBiometricCredentials && livenessChallenge === 'turn_left'"
+            [class.fa-arrow-right]="!livenessPassed && !pendingBiometricCredentials && livenessChallenge === 'turn_right'"></i>
+          <span>{{ (livenessPassed || pendingBiometricCredentials) ? 'Presencia activa confirmada' : livenessPrompt }}</span>
+        </div>
+      </div>
+
+      <!-- MODO CREDENCIALES (USUARIO + CONTRASEÑA) -->
+      <div class="login-step-body" *ngIf="!isFaceIdActive && !showTotpSection && !isVoiceGreetingActive">
+        <h3 class="login-title" [class.text-emerald]="verified">
+          <ng-container *ngIf="!verifying">Iniciar Sesión</ng-container>
+          <ng-container *ngIf="verifying && !verified">Autenticando...</ng-container>
+          <ng-container *ngIf="verified">Sesión Autorizada</ng-container>
+        </h3>
+
+        <p class="login-subtitle" *ngIf="!verifying">
+          Ingrese sus credenciales para acceder a <strong>{{ activeConnectionName }}</strong>.
+        </p>
+
+        <div class="login-target-chip" *ngIf="!verifying">
+          <i class="fas fa-server"></i>
+          <code>{{ ipAddress }}:{{ port }}</code>
+        </div>
+
+        <form #form="ngForm" (ngSubmit)="login()" class="login-credentials-form" *ngIf="!verifying">
+          <div class="login-field-shell">
+            <i class="fas fa-user-shield login-field-icon"></i>
+            <input class="login-field-input"
+              placeholder="Usuario"
+              name="usuario"
+              type="text"
+              [(ngModel)]="usuario"
+              required
+              autocomplete="off"
+              autocapitalize="none"
+              autocorrect="off"
+              spellcheck="false" />
+          </div>
+
+          <div class="login-field-shell">
+            <i class="fas fa-key login-field-icon"></i>
+            <input class="login-field-input"
+              placeholder="Contraseña"
+              name="clave"
+              [type]="isHidden ? 'password' : 'text'"
+              [(ngModel)]="clave"
+              required
+              autocomplete="current-password"
+              autocapitalize="none"
+              autocorrect="off"
+              spellcheck="false" />
+            <button type="button" class="login-eye-btn" (click)="isHidden = !isHidden" tabindex="-1">
+              <i class="fas" [class.fa-eye-slash]="isHidden" [class.fa-eye]="!isHidden"></i>
+            </button>
+          </div>
+        </form>
+
+        <p class="login-subtitle verifying-copy" *ngIf="verifying">
+          Validando credenciales y reto criptográfico con Sandra Server...
+        </p>
+      </div>
+
+      <!-- COMPONENTE COMPARTIDO DE RETO CAPTCHA SANDRA (Activo tanto en Login Manual como en Face ID) -->
+      <div class="login-challenge-region" *ngIf="!showTotpSection && !verifying && !isVoiceGreetingActive">
+        <app-challenge-box
+          [ip]="ipAddress"
+          [port]="port"
+          [hash]="activeConnectionHash"
+          [verifyRemotely]="true"
+          [compact]="true"
+          label="Verificación de seguridad Sandra"
+          (challengeVerified)="onChallengeVerified($event)"
+          (challengeCleared)="onChallengeCleared()">
+        </app-challenge-box>
+      </div>
+
+      <!-- ACCIONES INFERIORES DE LOGIN / FACE ID -->
+      <div class="login-footer-zone" *ngIf="!showTotpSection && !verifying && !isVoiceGreetingActive">
+        <div class="login-actions-row" *ngIf="!isFaceIdActive">
+          <button type="button"
+            class="btn-login-primary"
+            [disabled]="loading || !usuario.trim() || !clave || !activeChallengeModel"
+            (click)="login()">
+            <i class="fas" [class.fa-right-to-bracket]="!loading" [class.fa-circle-notch]="loading" [class.fa-spin]="loading"></i>
+            <span>{{ loading ? 'Validando...' : 'Ingresar' }}</span>
+          </button>
+          <button type="button" class="btn-login-neutral" (click)="closeModal()">
+            Cancelar
+          </button>
+        </div>
+
+        <div class="login-actions-row" *ngIf="isFaceIdActive">
+          <button type="button" class="btn-login-secondary" (click)="toggleFaceIdMode(false)">
+            <i class="fas fa-key"></i> Usar Contraseña
+          </button>
+          <button type="button" class="btn-login-neutral" (click)="closeModal()">
+            Cancelar
+          </button>
+        </div>
+
+        <div class="login-switch-row" *ngIf="!isFaceIdActive && isFaceIdAvailable">
+          <button type="button" class="btn-trigger-faceid" (click)="toggleFaceIdMode(true)">
+            <i class="fas fa-face-viewfinder"></i> Acceder con Reconocimiento Facial
+          </button>
+        </div>
+
+        <div class="login-conn-switch" *ngIf="connections && connections.length > 0">
+          <button type="button" class="link-change-conn" (click)="backToConnectionSelector()">
+            <i class="fas fa-network-wired"></i> Cambiar servidor de conexión
+          </button>
+        </div>
+      </div>
+
+      <!-- PASO 2FA: VERIFICACIÓN TOTP -->
+      <div class="login-step-body" *ngIf="showTotpSection">
+        <h3 class="login-title">Código de Doble Factor</h3>
+        <p class="login-subtitle">
+          Ingrese los 6 dígitos generados por su aplicación autenticadora.
+        </p>
+
+        <div class="otp-container" [class.shake]="isOtpInvalid">
+          <div class="otp-wrapper">
+            <input #otp0 type="tel" class="otp-box" maxlength="1" (input)="onInput($event, otp1)"
+              (keydown)="onKeydown($event, null)" (paste)="onPaste($event)">
+            <input #otp1 type="tel" class="otp-box" maxlength="1" (input)="onInput($event, otp2)"
+              (keydown)="onKeydown($event, otp0)">
+            <input #otp2 type="tel" class="otp-box" maxlength="1" (input)="onInput($event, otp3)"
+              (keydown)="onKeydown($event, otp1)">
+            <span class="otp-divider">·</span>
+            <input #otp3 type="tel" class="otp-box" maxlength="1" (input)="onInput($event, otp4)"
+              (keydown)="onKeydown($event, otp2)">
+            <input #otp4 type="tel" class="otp-box" maxlength="1" (input)="onInput($event, otp5)"
+              (keydown)="onKeydown($event, otp3)">
+            <input #otp5 type="tel" class="otp-box" maxlength="1" (input)="onInput($event, null)"
+              (keydown)="onKeydown($event, otp4)">
+          </div>
+          <small *ngIf="isOtpInvalid" class="otp-error-copy">Código dinámico inválido o expirado</small>
+        </div>
+
+        <div class="login-actions-row">
+          <button type="button" class="btn-login-primary" (click)="Continuar()" [disabled]="loading">
+            <i class="fas" [class.fa-shield-halved]="!loading" [class.fa-circle-notch]="loading" [class.fa-spin]="loading"></i>
+            <span>{{ loading ? 'Verificando...' : 'Confirmar Código' }}</span>
+          </button>
+          <button type="button" class="btn-login-neutral" (click)="goBackToLogin()" [disabled]="loading">
+            Volver
+          </button>
+        </div>
+      </div>
+
+    </ng-container>
+  </div>
 </div>

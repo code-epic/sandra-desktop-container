@@ -4,8 +4,8 @@ use tauri::AppHandle;
 
 use super::auditor::{emit_network_log, NetworkEventDetails, NetworkEventPayload};
 use super::utils::{
-    apply_sandra_iframe_headers, apply_sandra_upstream_headers, create_response,
-    is_blocked_upstream_response_header,
+    apply_sandra_iframe_headers, apply_sandra_upstream_headers, apply_sandra_v1_api_headers,
+    create_response, is_blocked_upstream_response_header,
 };
 
 pub fn proxy_arbitrary_url(
@@ -37,10 +37,19 @@ pub fn proxy_arbitrary_url(
         ));
     }
 
+    let mut req_audit_headers = HashMap::new();
     let req_builder = apply_sandra_upstream_headers(
         client.get(remote_url),
         remote_url,
         app_id_for_audit,
+    );
+    let req_builder = apply_sandra_v1_api_headers(
+        req_builder,
+        app_handle,
+        remote_url,
+        None,
+        None,
+        &mut req_audit_headers,
     );
     // Para simplificar, asumimos GET simple. Si se necesitan HEADERS, se pueden extraer del request original pasándolos.
 

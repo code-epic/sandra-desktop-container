@@ -23,10 +23,15 @@
   <!-- ================== PANTALLA BLOQUEADA ================== -->
   <div class="keys-locked" *ngIf="!statusLoading && status && !unlocked">
     <div class="locked-brand">
-      <div class="keys-logo"><i class="fas fa-key"></i></div>
-      <div>
+      <div class="keys-logo"><i class="fas fa-shield-halved"></i></div>
+      <div class="brand-copy">
         <h1>Bóveda de <span>Claves</span></h1>
-        <p>Cofre local cifrado · Argon2id + AES-256-GCM</p>
+        <div class="brand-specs">
+          <span class="spec-label"><i class="fas fa-lock"></i> Cofre Local Cifrado</span>
+          <span class="spec-chip">Argon2id</span>
+          <span class="spec-chip">XChaCha20-Poly1305</span>
+          <span class="spec-chip">HMAC sdr_</span>
+        </div>
       </div>
     </div>
 
@@ -236,10 +241,15 @@
   <ng-container *ngIf="!statusLoading && status && unlocked">
     <header class="keys-header">
       <div class="keys-brand">
-        <div class="keys-logo"><i class="fas fa-key"></i></div>
-        <div>
+        <div class="keys-logo"><i class="fas fa-shield-halved"></i></div>
+        <div class="brand-copy">
           <h1>Bóveda de <span>Claves</span></h1>
-          <p>Cofre local cifrado · Argon2id + AES-256-GCM</p>
+          <div class="brand-specs">
+            <span class="spec-label"><i class="fas fa-lock"></i> Cofre Local Cifrado</span>
+            <span class="spec-chip">Argon2id</span>
+            <span class="spec-chip">XChaCha20-Poly1305</span>
+            <span class="spec-chip">HMAC sdr_</span>
+          </div>
         </div>
       </div>
 
@@ -267,13 +277,20 @@
 
     <!-- Tabs internos -->
     <nav class="keys-tabs">
-      <button class="keys-tab" [class.active]="activeTab === 'keys'" (click)="activeTab = 'keys'">
+      <button class="keys-tab" [class.active]="activeTab === 'keys'" (click)="switchTab('keys')">
         <i class="fas fa-key"></i> Claves
         <span class="tab-count">{{ keys.length }}</span>
       </button>
-      <button class="keys-tab" [class.active]="activeTab === 'files'" (click)="activeTab = 'files'">
-        <i class="fas fa-folder-open"></i> Archivos
+      <button class="keys-tab" [class.active]="activeTab === 'files'" (click)="switchTab('files')">
+        <i class="fas fa-folder-open"></i> Archivos en Bóveda
         <span class="tab-count">{{ files.length }}</span>
+      </button>
+      <button class="keys-tab" [class.active]="activeTab === 'explorer'" (click)="switchTab('explorer')">
+        <i class="fas fa-shield-halved"></i> Explorador Protegido
+        <span class="tab-count" *ngIf="explorerEntries.length > 0">{{ explorerEntries.length }}</span>
+      </button>
+      <button class="keys-tab" [class.active]="activeTab === 'audit'" (click)="switchTab('audit')">
+        <i class="fas fa-clipboard-check"></i> Auditoría
       </button>
       <div class="tabs-spacer"></div>
       <span class="autolock-hint" title="Bloqueo automático por inactividad">
@@ -440,6 +457,13 @@
                   [disabled]="extracting || exportBusy !== null">
                   <i class="fas fa-download"></i>
                 </button>
+                <button
+                  class="explorer-pill-btn mail-sec"
+                  (click)="sendEncryptedToSecurityMail(f.name, true)"
+                  [disabled]="dispatchingMail"
+                  title="Empaquetar en .sdr cifrado y adjuntar con reporte forense en Área de Seguridad">
+                  <i class="fas fa-paper-plane"></i> Seguridad
+                </button>
                 <button class="icon-action" (click)="shareEntry(f)" title="Compartir">
                   <i class="fas fa-share-nodes"></i>
                 </button>
@@ -473,6 +497,419 @@
         <i class="fas fa-search-minus"></i>
         <h3>Sin coincidencias</h3>
         <p>Ningún archivo coincide con la búsqueda.</p>
+      </div>
+    </section>
+
+    <!-- ================== TAB EXPLORADOR DE ARCHIVOS PROTEGIDOS ================== -->
+    <section class="keys-panel explorer-panel" *ngIf="activeTab === 'explorer'">
+      <!-- Barra de Ubicaciones Rápidas + Ruta Actual -->
+      <div class="explorer-nav-card">
+        <div class="explorer-bookmarks">
+          <button
+            type="button"
+            class="bookmark-chip"
+            *ngFor="let bm of explorerBookmarks"
+            [class.active]="explorerPath === bm.path"
+            (click)="scanExplorer(bm.path)">
+            <i [class]="bm.icon"></i>
+            <span>{{ bm.label }}</span>
+          </button>
+          <button type="button" class="bookmark-chip folder-picker" (click)="pickExplorerFolder()">
+            <i class="fas fa-folder-tree"></i>
+            <span>Elegir carpeta…</span>
+          </button>
+        </div>
+
+        <div class="explorer-path-row">
+          <button
+            type="button"
+            class="keys-btn ghost compact"
+            (click)="navigateUpExplorer()"
+            [disabled]="!explorerParentPath || explorerLoading"
+            title="Subir al directorio padre">
+            <i class="fas fa-arrow-up"></i>
+          </button>
+          <div class="keys-input explorer-path-input">
+            <i class="fas fa-folder-open"></i>
+            <input
+              type="text"
+              [(ngModel)]="explorerPathInput"
+              (keyup.enter)="scanExplorer(explorerPathInput)"
+              placeholder="/ruta/de/carpeta/local"
+              autocomplete="off"
+              spellcheck="false" />
+          </div>
+          <button
+            type="button"
+            class="keys-btn ghost compact"
+            (click)="scanExplorer(explorerPathInput)"
+            [disabled]="explorerLoading"
+            title="Explorar ruta">
+            <i class="fas" [class.fa-rotate-right]="!explorerLoading" [class.fa-circle-notch]="explorerLoading" [class.fa-spin]="explorerLoading"></i>
+            Ir / Refrescar
+          </button>
+        </div>
+
+        <!-- Barra de Patrones, Selectores y Acciones de Gran Volumen -->
+        <div class="explorer-query-row">
+          <div class="keys-input explorer-pattern-box">
+            <i class="fas fa-asterisk"></i>
+            <input
+              type="text"
+              [(ngModel)]="explorerPattern"
+              (keyup.enter)="scanExplorer()"
+              placeholder="Patrón glob (ej: *.pdf, contrato*)"
+              autocomplete="off"
+              spellcheck="false" />
+          </div>
+
+          <div class="keys-input explorer-selector-box">
+            <i class="fas fa-terminal"></i>
+            <input
+              type="text"
+              [(ngModel)]="explorerSelectors"
+              (keyup.enter)="scanExplorer()"
+              placeholder="Selectores (ej: type:pdf,zip size:>1MB header:locked sealed:true)"
+              autocomplete="off"
+              spellcheck="false" />
+          </div>
+
+          <label class="explorer-toggle">
+            <input type="checkbox" [(ngModel)]="explorerRecursive" (change)="scanExplorer()" />
+            <span>Recursivo</span>
+          </label>
+
+          <button type="button" class="keys-btn primary compact" (click)="scanExplorer()" [disabled]="explorerLoading">
+            <i class="fas fa-filter"></i> Filtrar
+          </button>
+          <button
+            type="button"
+            class="keys-btn ghost compact"
+            *ngIf="explorerPattern || explorerSelectors || explorerRecursive"
+            (click)="clearExplorerFilters()">
+            <i class="fas fa-eraser"></i> Limpiar
+          </button>
+        </div>
+
+        <div class="explorer-subbar">
+          <div class="selector-chips">
+            <button type="button" class="sel-chip" [class.active]="explorerQuickChip === 'all'" (click)="applyQuickSelectorChip('all')">
+              Todos
+            </button>
+            <button type="button" class="sel-chip" [class.active]="explorerQuickChip === 'pdf'" (click)="applyQuickSelectorChip('pdf')">
+              <i class="fas fa-file-pdf"></i> PDF
+            </button>
+            <button type="button" class="sel-chip" [class.active]="explorerQuickChip === 'zip'" (click)="applyQuickSelectorChip('zip')">
+              <i class="fas fa-file-zipper"></i> ZIP / .sdrpack
+            </button>
+            <button type="button" class="sel-chip" [class.active]="explorerQuickChip === 'image'" (click)="applyQuickSelectorChip('image')">
+              <i class="fas fa-file-image"></i> Imágenes
+            </button>
+            <button type="button" class="sel-chip" [class.active]="explorerQuickChip === 'locked'" (click)="applyQuickSelectorChip('locked')">
+              <i class="fas fa-lock"></i> Protegidos
+            </button>
+            <button type="button" class="sel-chip" [class.active]="explorerQuickChip === 'stego'" (click)="applyQuickSelectorChip('stego')">
+              <i class="fas fa-eye-low-vision"></i> Con Sello / Stego
+            </button>
+          </div>
+
+          <div class="explorer-batch-actions">
+            <button
+              type="button"
+              class="keys-btn ghost compact"
+              (click)="askProtectCurrentFolderAsPack()"
+              [disabled]="explorerBusy || !explorerPath"
+              title="Empaqueta y cifra toda la carpeta actual en un contenedor firmado .sdrpack">
+              <i class="fas fa-box-archive"></i> Cifrar carpeta (.sdrpack)
+            </button>
+            <button
+              type="button"
+              class="keys-btn ghost compact"
+              (click)="runBatchExplorerProtection('headers')"
+              [disabled]="explorerBusy || explorerEntries.length === 0"
+              title="Bloquea en O(1) las cabeceras mágicas de los archivos filtrados">
+              <i class="fas fa-user-shield"></i> Lote: Bloquear cabeceras
+            </button>
+            <button
+              type="button"
+              class="keys-btn primary compact"
+              (click)="runBatchExplorerProtection('sdr')"
+              [disabled]="explorerBusy || explorerEntries.length === 0"
+              title="Cifra en streaming todos los archivos filtrados con firma única sdr_sig_">
+              <i class="fas fa-lock"></i> Lote: Cifrar (.sdr)
+            </button>
+          </div>
+        </div>
+
+        <!-- Telemetría en vivo vía Tauri Channel -->
+        <div class="explorer-progress-card" *ngIf="explorerProgress.active">
+          <div class="exp-prog-head">
+            <span>
+              <i class="fas fa-circle-notch fa-spin"></i>
+              {{ explorerProgress.phase }}
+              <strong *ngIf="explorerProgress.currentItem">· {{ explorerProgress.currentItem }}</strong>
+            </span>
+            <span class="mono">{{ explorerProgress.percent }}%</span>
+          </div>
+          <progress class="explorer-progress-native" max="100" [value]="explorerProgress.percent"></progress>
+        </div>
+      </div>
+
+      <!-- Tabla del Explorador de Archivos Protegidos -->
+      <div class="keys-table-wrap" *ngIf="!explorerLoading && explorerEntries.length > 0">
+        <table class="keys-table explorer-table">
+          <thead>
+            <tr>
+              <th>Elemento</th>
+              <th>Tipo</th>
+              <th>Tamaño</th>
+              <th>Protección / Cabecera</th>
+              <th>Certificación / Sello</th>
+              <th class="col-actions">Operaciones Seguras</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let item of explorerEntries; trackBy: trackByExplorerPath">
+              <td>
+                <div class="login-cell clickable-cell" (click)="onExplorerItemActivate(item)">
+                  <span class="entry-icon explorer-icon" [ngClass]="'ekind-' + item.kind">
+                    <i [class]="explorerKindIcon(item)"></i>
+                  </span>
+                  <div class="explorer-name-col">
+                    <span class="login-name" [title]="item.path">{{ item.name }}</span>
+                    <span class="explorer-rel-sub" *ngIf="explorerRecursive && item.rel_path !== item.name">
+                      {{ item.rel_path }}
+                    </span>
+                  </div>
+                </div>
+              </td>
+              <td>
+                <span class="tag kind-tag">{{ item.is_dir ? 'Carpeta' : (item.extension || item.kind) }}</span>
+              </td>
+              <td class="muted nowrap">{{ item.is_dir ? '—' : formatSize(item.size_bytes) }}</td>
+              <td>
+                <span class="hdr-badge" *ngIf="!item.is_dir" [ngClass]="headerStateClass(item.header_state)">
+                  <i class="fas"
+                    [class.fa-lock]="item.header_state !== 'Standard'"
+                    [class.fa-file-circle-check]="item.header_state === 'Standard'"></i>
+                  {{ headerStateLabel(item.header_state) }}
+                </span>
+                <span class="muted" *ngIf="item.is_dir">Directorio</span>
+              </td>
+              <td>
+                <div class="cert-badges">
+                  <span
+                    class="sig-badge"
+                    *ngIf="item.signature"
+                    [class.sig-ok]="item.signature_valid !== false"
+                    [class.sig-tampered]="item.signature_valid === false"
+                    [title]="item.signature">
+                    <i class="fas fa-signature"></i>
+                    {{ item.signature | slice:0:15 }}…
+                  </span>
+                  <span class="stego-pill" *ngIf="item.has_stego_seal" title="Contiene sello esteganográfico Alquimia Invisible">
+                    <i class="fas fa-fingerprint"></i> Stego
+                  </span>
+                  <span class="muted small" *ngIf="!item.signature && !item.has_stego_seal">—</span>
+                </div>
+              </td>
+              <td class="col-actions explorer-actions">
+                <!-- Acciones para Carpetas -->
+                <ng-container *ngIf="item.is_dir">
+                  <button class="icon-action view" (click)="scanExplorer(item.path)" title="Entrar a carpeta">
+                    <i class="fas fa-folder-open"></i>
+                  </button>
+                  <button class="explorer-pill-btn encrypt" (click)="askProtectExplorerEntry(item)" [disabled]="explorerBusy"
+                    title="Empaquetar y cifrar carpeta completa (.sdrpack)">
+                    <i class="fas fa-lock"></i> Cifrar
+                  </button>
+                </ng-container>
+
+                <!-- Acciones para Contenedores .sdr / .sdrpack -->
+                <ng-container *ngIf="!item.is_dir && item.header_state === 'EncryptedContainerSdr'">
+                  <button
+                    class="icon-action view"
+                    *ngIf="item.extension === 'sdrpack'"
+                    (click)="openArchiveInspector(item)"
+                    title="Listar archivos del contenedor .sdrpack en memoria">
+                    <i class="fas fa-sitemap"></i>
+                  </button>
+                  <button
+                    class="icon-action view"
+                    *ngIf="item.extension !== 'sdrpack'"
+                    (click)="previewLocalExplorerFile(item.path)"
+                    title="Ver contenido descifrado solo en memoria">
+                    <i class="fas fa-eye"></i>
+                  </button>
+                  <button
+                    class="icon-action"
+                    (click)="verifyContainerOnly(item)"
+                    [disabled]="explorerBusy"
+                    title="Verificar firma única sdr_sig_ y raíz Merkle">
+                    <i class="fas fa-circle-check"></i>
+                  </button>
+                  <button
+                    class="explorer-pill-btn decrypt"
+                    (click)="askUnprotectExplorerEntry(item)"
+                    [disabled]="explorerBusy"
+                    title="Verificar firma y desencriptar a disco">
+                    <i class="fas fa-lock-open"></i> Desencriptar
+                  </button>
+                  <button
+                    class="explorer-pill-btn mail-sec"
+                    (click)="sendEncryptedToSecurityMail(item.path, false)"
+                    [disabled]="dispatchingMail || explorerBusy"
+                    title="Enviar documento cifrado por correo al Área de Seguridad con resumen forense y advertencia militar">
+                    <i class="fas fa-paper-plane"></i> Correo Seguridad
+                  </button>
+                </ng-container>
+
+                <!-- Acciones para Archivos Estándar o con Cabecera Protegida -->
+                <ng-container *ngIf="!item.is_dir && item.header_state !== 'EncryptedContainerSdr'">
+                  <!-- Abrir en memoria (PDF, Imagen, Texto) o Listar ZIP -->
+                  <button
+                    class="icon-action view"
+                    *ngIf="item.kind === 'zip'"
+                    (click)="openArchiveInspector(item)"
+                    title="Listar e inspeccionar contenido del ZIP en memoria">
+                    <i class="fas fa-file-zipper"></i>
+                  </button>
+                  <button
+                    class="icon-action view"
+                    *ngIf="item.kind !== 'zip'"
+                    (click)="previewLocalExplorerFile(item.path)"
+                    title="Abrir vista previa en memoria (incluso con cabecera protegida)">
+                    <i class="fas fa-eye"></i>
+                  </button>
+
+                  <!-- Editor y Gobernanza PDF -->
+                  <button
+                    class="icon-action pdf-act"
+                    *ngIf="item.kind === 'pdf'"
+                    (click)="openPdfEditor(item)"
+                    title="Editar PDF, marca de agua y gobernanza No-Print">
+                    <i class="fas fa-file-pen"></i>
+                  </button>
+
+                  <!-- Esteganografía para Imágenes y PDF -->
+                  <button
+                    class="icon-action stego-act"
+                    *ngIf="item.kind === 'pdf' || item.kind === 'image'"
+                    (click)="openStegoStudio(item)"
+                    title="Esteganografía Alquimia Invisible (incrustar / verificar sello oculto)">
+                    <i class="fas fa-fingerprint"></i>
+                  </button>
+
+                  <!-- Bloqueo / Desbloqueo O(1) de Cabecera -->
+                  <button
+                    class="icon-action"
+                    (click)="toggleHeaderGuard(item)"
+                    [disabled]="explorerBusy"
+                    [title]="item.header_state === 'Standard' ? 'Proteger cabecera mágica O(1) (%SDRLCK1)' : 'Restaurar cabecera original'">
+                    <i class="fas"
+                      [class.fa-user-shield]="item.header_state === 'Standard'"
+                      [class.fa-lock-open]="item.header_state !== 'Standard'"></i>
+                  </button>
+
+                  <!-- Enviar al Área de Seguridad SOLO si la cabecera del documento ya está cifrada/protegida -->
+                  <button
+                    class="explorer-pill-btn mail-sec"
+                    *ngIf="isExplorerItemEncrypted(item)"
+                    (click)="sendEncryptedToSecurityMail(item.path, false)"
+                    [disabled]="dispatchingMail || explorerBusy"
+                    title="Enviar documento protegido por correo al Área de Seguridad con resumen forense">
+                    <i class="fas fa-paper-plane"></i> Correo Seguridad
+                  </button>
+
+                  <!-- Cifrar archivo en contenedor .sdr con firma única -->
+                  <button
+                    class="explorer-pill-btn encrypt"
+                    (click)="askProtectExplorerEntry(item)"
+                    [disabled]="explorerBusy"
+                    title="Cifrar archivo en streaming (.sdr) con firma única sdr_sig_">
+                    <i class="fas fa-lock"></i> Cifrar
+                  </button>
+
+                  <!-- Importar a la Bóveda SQLite -->
+                  <button
+                    class="icon-action"
+                    (click)="importExplorerFileToVault(item)"
+                    title="Guardar copia dentro de la Bóveda SQLite">
+                    <i class="fas fa-vault"></i>
+                  </button>
+                </ng-container>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="keys-empty" *ngIf="explorerLoading">
+        <div class="keys-spinner small"></div>
+        <p>Analizando cabeceras, firmas y sellos esteganográficos...</p>
+      </div>
+
+      <div class="keys-empty" *ngIf="!explorerLoading && explorerEntries.length === 0">
+        <i class="fas fa-shield-halved"></i>
+        <h3>Carpeta vacía o sin coincidencias</h3>
+        <p>
+          Cambie de directorio, ajuste los selectores (<code>type:pdf</code>, <code>header:locked</code>) o elija otra carpeta local.
+        </p>
+        <div class="empty-actions">
+          <button class="keys-btn primary" (click)="pickExplorerFolder()">
+            <i class="fas fa-folder-tree"></i> Elegir carpeta local
+          </button>
+          <button class="keys-btn ghost" *ngIf="explorerPattern || explorerSelectors" (click)="clearExplorerFilters()">
+            <i class="fas fa-eraser"></i> Limpiar filtros
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================== TAB AUDITORÍA CERTIFICADA ================== -->
+    <section class="keys-panel" *ngIf="activeTab === 'audit'">
+      <div class="keys-toolbar">
+        <span class="keys-counter">Bitácora criptográfica ({{ auditLogs.length }} eventos recientes)</span>
+        <div class="toolbar-spacer"></div>
+        <button class="keys-btn ghost" (click)="loadAuditLogs()" [disabled]="auditLoading">
+          <i class="fas fa-rotate-right"></i> Actualizar bitácora
+        </button>
+      </div>
+
+      <div class="keys-table-wrap" *ngIf="!auditLoading && auditLogs.length > 0">
+        <table class="keys-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Acción</th>
+              <th>Objetivo</th>
+              <th>Firma Única</th>
+              <th>Detalle</th>
+              <th>Fecha UTC</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let log of auditLogs">
+              <td class="mono muted">{{ log.id }}</td>
+              <td><span class="tag">{{ log.action }}</span></td>
+              <td class="mono muted" [title]="log.target">{{ log.target }}</td>
+              <td>
+                <span class="sig-badge sig-ok" *ngIf="log.signature" [title]="log.signature">
+                  <i class="fas fa-signature"></i> {{ log.signature | slice:0:18 }}…
+                </span>
+                <span class="muted" *ngIf="!log.signature">—</span>
+              </td>
+              <td class="muted">{{ log.details || '—' }}</td>
+              <td class="muted nowrap">{{ formatDate(log.created_at) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="keys-empty" *ngIf="!auditLoading && auditLogs.length === 0">
+        <i class="fas fa-clipboard-check"></i>
+        <h3>Sin registros de auditoría</h3>
+        <p>Cada cifrado, protección de cabecera, edición PDF o sello esteganográfico quedará certificado aquí.</p>
       </div>
     </section>
   </ng-container>
@@ -769,6 +1206,424 @@
           {{ confirmState.confirmText }}
         </button>
       </div>
+    </div>
+  </div>
+
+  <!-- ================== MODAL: CONFIRMACIÓN CIFRAR / DESENCRIPTAR (CONSERVAR O BORRAR ORIGINAL) ================== -->
+  <div class="keys-overlay" *ngIf="cryptoPrompt.show">
+    <div class="keys-modal fade-in-up">
+      <div class="modal-head">
+        <div class="modal-icon" [class.success]="cryptoPrompt.kind === 'decrypt-single'">
+          <i class="fas"
+            [class.fa-lock]="cryptoPrompt.kind !== 'decrypt-single'"
+            [class.fa-lock-open]="cryptoPrompt.kind === 'decrypt-single'"></i>
+        </div>
+        <div class="modal-head-text">
+          <h3>
+            {{
+              cryptoPrompt.kind === 'decrypt-single'
+                ? 'Desencriptar contenido protegido'
+                : 'Cifrar y firmar contenido'
+            }}
+          </h3>
+          <p class="modal-sub">
+            {{ cryptoPrompt.targetLabel }} → <strong>{{ cryptoPrompt.outputHint }}</strong>
+          </p>
+        </div>
+        <button class="modal-x" (click)="closeCryptoPrompt()" title="Cerrar">
+          <i class="fas fa-times"></i>
+        </button>
+      </div>
+
+      <!-- Opciones al CIFRAR: ¿Conservar o eliminar el documento/contenido anterior? -->
+      <div class="crypto-choice-list" *ngIf="cryptoPrompt.kind !== 'decrypt-single'">
+        <p class="crypto-choice-question">
+          ¿Qué desea hacer con el documento, archivo o contenido anterior sin cifrar?
+        </p>
+
+        <button
+          type="button"
+          class="crypto-choice-card"
+          [class.selected]="cryptoPrompt.keepOriginalOnEncrypt"
+          (click)="cryptoPrompt.keepOriginalOnEncrypt = true">
+          <div class="choice-radio">
+            <i class="fas"
+              [class.fa-circle-dot]="cryptoPrompt.keepOriginalOnEncrypt"
+              [class.fa-circle]="!cryptoPrompt.keepOriginalOnEncrypt"></i>
+          </div>
+          <div class="choice-text">
+            <strong>Conservar el documento/contenido anterior</strong>
+            <span>Crea el contenedor cifrado con firma única <code>sdr_sig_</code> y mantiene el archivo o carpeta original en su ubicación.</span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          class="crypto-choice-card danger-choice"
+          [class.selected]="!cryptoPrompt.keepOriginalOnEncrypt"
+          (click)="cryptoPrompt.keepOriginalOnEncrypt = false">
+          <div class="choice-radio">
+            <i class="fas"
+              [class.fa-circle-dot]="!cryptoPrompt.keepOriginalOnEncrypt"
+              [class.fa-circle]="cryptoPrompt.keepOriginalOnEncrypt"></i>
+          </div>
+          <div class="choice-text">
+            <strong>Eliminar el original tras cifrar</strong>
+            <span>Una vez completado y verificado el cifrado, borra el documento o carpeta anterior sin cifrar del disco.</span>
+          </div>
+        </button>
+      </div>
+
+      <!-- Opciones al DESENCRIPTAR: ¿Eliminar o conservar el contenedor cifrado original (.sdr / .sdrpack)? -->
+      <div class="crypto-choice-list" *ngIf="cryptoPrompt.kind === 'decrypt-single'">
+        <p class="crypto-choice-question">
+          ¿Desea eliminar el archivo cifrado (<code>.sdr</code> / <code>.sdrpack</code>) tras restaurar el contenido?
+        </p>
+
+        <button
+          type="button"
+          class="crypto-choice-card"
+          [class.selected]="cryptoPrompt.deleteEncryptedOnDecrypt"
+          (click)="cryptoPrompt.deleteEncryptedOnDecrypt = true">
+          <div class="choice-radio">
+            <i class="fas"
+              [class.fa-circle-dot]="cryptoPrompt.deleteEncryptedOnDecrypt"
+              [class.fa-circle]="!cryptoPrompt.deleteEncryptedOnDecrypt"></i>
+          </div>
+          <div class="choice-text">
+            <strong>Sí, borrar el archivo cifrado original</strong>
+            <span>Verifica la firma única <code>sdr_sig_</code>, restaura el documento o carpeta original y elimina el contenedor cifrado.</span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          class="crypto-choice-card"
+          [class.selected]="!cryptoPrompt.deleteEncryptedOnDecrypt"
+          (click)="cryptoPrompt.deleteEncryptedOnDecrypt = false">
+          <div class="choice-radio">
+            <i class="fas"
+              [class.fa-circle-dot]="!cryptoPrompt.deleteEncryptedOnDecrypt"
+              [class.fa-circle]="cryptoPrompt.deleteEncryptedOnDecrypt"></i>
+          </div>
+          <div class="choice-text">
+            <strong>No, conservar también el archivo cifrado</strong>
+            <span>Restaura el documento o carpeta desencriptado en disco y mantiene el contenedor <code>.sdr</code> / <code>.sdrpack</code>.</span>
+          </div>
+        </button>
+      </div>
+
+      <div class="modal-actions">
+        <button class="keys-btn ghost" (click)="closeCryptoPrompt()">Cancelar</button>
+        <button class="keys-btn primary" (click)="confirmCryptoPrompt()">
+          <i class="fas"
+            [class.fa-lock]="cryptoPrompt.kind !== 'decrypt-single'"
+            [class.fa-lock-open]="cryptoPrompt.kind === 'decrypt-single'"></i>
+          {{
+            cryptoPrompt.kind === 'decrypt-single'
+              ? 'Verificar firma y Desencriptar'
+              : 'Cifrar ahora'
+          }}
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================== MODAL: INSPECTOR DE ZIP Y .SDRPACK EN MEMORIA ================== -->
+  <div class="keys-overlay" *ngIf="archiveModal.show">
+    <div class="keys-modal wide-modal fade-in-up">
+      <div class="modal-head">
+        <div class="modal-icon"><i class="fas fa-file-zipper"></i></div>
+        <div class="modal-head-text">
+          <h3>Inspector de Contenedor ({{ archiveModal.listing?.format || 'ZIP' | uppercase }})</h3>
+          <p class="modal-sub" *ngIf="archiveModal.listing as ls">
+            {{ ls.total_entries }} entradas · {{ formatSize(ls.total_uncompressed_bytes) }} sin extraer a disco
+            <span *ngIf="ls.signature"> · Firma {{ ls.signature | slice:0:18 }}…</span>
+          </p>
+        </div>
+        <button class="modal-x" (click)="closeArchiveModal()" title="Cerrar">
+          <i class="fas fa-times"></i>
+        </button>
+      </div>
+
+      <div class="reveal-loading" *ngIf="archiveModal.loading">
+        <div class="keys-spinner small"></div>
+        <span>Inspeccionando árbol interno en memoria...</span>
+      </div>
+
+      <ng-container *ngIf="!archiveModal.loading && archiveModal.listing">
+        <div class="keys-input">
+          <i class="fas fa-search"></i>
+          <input
+            type="text"
+            [(ngModel)]="archiveModal.filter"
+            placeholder="Filtrar archivos dentro del contenedor (ej: .pdf, contrato)..."
+            autocomplete="off" />
+        </div>
+
+        <div class="archive-entries-box">
+          <table class="keys-table">
+            <thead>
+              <tr>
+                <th>Ruta interna</th>
+                <th>Compresión</th>
+                <th>Tamaño real</th>
+                <th>CRC32</th>
+                <th class="col-actions">Vista</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let ent of filteredArchiveEntries">
+                <td class="mono">
+                  <i class="fas" [class.fa-folder]="ent.is_dir" [class.fa-file]="!ent.is_dir"></i>
+                  {{ ent.path }}
+                </td>
+                <td><span class="tag">{{ ent.compression_method }}</span></td>
+                <td class="muted nowrap">{{ ent.is_dir ? '—' : formatSize(ent.uncompressed_bytes) }}</td>
+                <td class="mono muted">{{ ent.crc32_hex || 'AEAD' }}</td>
+                <td class="col-actions">
+                  <button
+                    class="icon-action view"
+                    *ngIf="!ent.is_dir"
+                    (click)="previewArchiveEntry(ent)"
+                    title="Abrir entrada en memoria sin extraer a disco">
+                    <i class="fas fa-eye"></i>
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </ng-container>
+
+      <div class="modal-actions">
+        <button class="keys-btn primary" (click)="closeArchiveModal()">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================== MODAL: EDITOR Y GOBERNANZA PDF ================== -->
+  <div class="keys-overlay" *ngIf="pdfModal.show">
+    <div class="keys-modal wide-modal fade-in-up">
+      <div class="modal-head">
+        <div class="modal-icon"><i class="fas fa-file-pdf"></i></div>
+        <div class="modal-head-text">
+          <h3>Editor y Gobernanza PDF</h3>
+          <p class="modal-sub" *ngIf="pdfModal.info as info">
+            PDF v{{ info.version }} · {{ info.page_count }} página(s) · Cabecera: {{ headerStateLabel(info.header_state) }}
+            <span *ngIf="info.no_print_governance"> · No-Print Activo</span>
+          </p>
+        </div>
+        <button class="modal-x" (click)="closePdfModal()" title="Cerrar">
+          <i class="fas fa-times"></i>
+        </button>
+      </div>
+
+      <div class="reveal-loading" *ngIf="pdfModal.loading">
+        <div class="keys-spinner small"></div>
+        <span>Inspeccionando estructura de objetos PDF...</span>
+      </div>
+
+      <ng-container *ngIf="!pdfModal.loading">
+        <div class="pdf-seal-banner" *ngIf="pdfModal.info?.sdc_seal as seal">
+          <i class="fas fa-certificate"></i>
+          <span><strong>Sello actual:</strong> {{ seal }}</span>
+        </div>
+
+        <div class="form-grid">
+          <div class="form-field">
+            <label>Título del documento</label>
+            <div class="keys-input">
+              <i class="fas fa-heading"></i>
+              <input type="text" [(ngModel)]="pdfModal.form.title" placeholder="Título en diccionario Info" />
+            </div>
+          </div>
+
+          <div class="form-field">
+            <label>Autor / Firmante</label>
+            <div class="keys-input">
+              <i class="fas fa-user-pen"></i>
+              <input type="text" [(ngModel)]="pdfModal.form.author" placeholder="Autor institucional" />
+            </div>
+          </div>
+
+          <div class="form-field">
+            <label>Marca de agua diagonal (opcional)</label>
+            <div class="keys-input">
+              <i class="fas fa-stamp"></i>
+              <input type="text" [(ngModel)]="pdfModal.form.watermarkText" placeholder="ej: CONFIDENCIAL · USO INTERNO" />
+            </div>
+          </div>
+
+          <div class="form-field">
+            <label>Eliminar páginas (1-based, ej: 2,4)</label>
+            <div class="keys-input">
+              <i class="fas fa-scissors"></i>
+              <input type="text" [(ngModel)]="pdfModal.form.deletePagesRaw" placeholder="Dejar vacío para conservar todas" />
+            </div>
+          </div>
+
+          <div class="form-field">
+            <label>Rotación de páginas</label>
+            <div class="keys-select full-select">
+              <i class="fas fa-rotate"></i>
+              <select [(ngModel)]="pdfModal.form.rotateDegrees">
+                <option [ngValue]="0">Sin rotación (0°)</option>
+                <option [ngValue]="90">Rotar +90°</option>
+                <option [ngValue]="180">Rotar 180°</option>
+                <option [ngValue]="270">Rotar +270°</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-field">
+            <label>Identidad para sello sdr_sig_</label>
+            <div class="keys-input">
+              <i class="fas fa-id-badge"></i>
+              <input type="text" [(ngModel)]="pdfModal.form.signerIdentity" placeholder="Identidad del sello" />
+            </div>
+          </div>
+
+          <div class="form-field full">
+            <label>Ruta de salida del PDF certificado</label>
+            <div class="keys-input">
+              <i class="fas fa-floppy-disk"></i>
+              <input type="text" [(ngModel)]="pdfModal.outPath" />
+            </div>
+          </div>
+        </div>
+
+        <div class="pdf-checks-group">
+          <label class="check-row">
+            <input type="checkbox" [(ngModel)]="pdfModal.form.applyNoPrint" />
+            <span>Aplicar Gobernanza Sandra (Bloqueo No-Print + Firma única <code>sdr_sig_</code> + Sello <code>SDC-Seal</code>)</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" [(ngModel)]="pdfModal.form.lockHeaderSdr" [disabled]="pdfModal.form.saveAsSse" />
+            <span>Bloquear cabecera mágica tras guardar (<code>HeaderGuard %SDRLCK1</code>)</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" [(ngModel)]="pdfModal.form.saveAsSse" [disabled]="pdfModal.form.lockHeaderSdr" />
+            <span>Guardar con cabecera propietaria <code>%SSE</code> (compatible Visor Seguro SDC)</span>
+          </label>
+        </div>
+
+        <div class="keys-error" *ngIf="pdfModal.error">
+          <i class="fas fa-circle-exclamation"></i> {{ pdfModal.error }}
+        </div>
+
+        <div class="modal-actions">
+          <button class="keys-btn ghost" (click)="previewLocalExplorerFile(pdfModal.srcPath)" [disabled]="pdfModal.saving">
+            <i class="fas fa-eye"></i> Abrir PDF original
+          </button>
+          <button class="keys-btn ghost" (click)="closePdfModal()" [disabled]="pdfModal.saving">Cancelar</button>
+          <button class="keys-btn primary" (click)="submitPdfEdit()" [disabled]="pdfModal.saving">
+            <i class="fas fa-circle-notch fa-spin" *ngIf="pdfModal.saving"></i>
+            <i class="fas fa-shield-halved" *ngIf="!pdfModal.saving"></i>
+            {{ pdfModal.saving ? 'Certificando PDF...' : 'Guardar y Certificar PDF' }}
+          </button>
+        </div>
+      </ng-container>
+    </div>
+  </div>
+
+  <!-- ================== MODAL: ESTUDIO ALQUIMIA ESTEGANOGRÁFICA ================== -->
+  <div class="keys-overlay" *ngIf="stegoModal.show">
+    <div class="keys-modal wide-modal fade-in-up">
+      <div class="modal-head">
+        <div class="modal-icon"><i class="fas fa-fingerprint"></i></div>
+        <div class="modal-head-text">
+          <h3>Alquimia Invisible · Esteganografía Certificada</h3>
+          <p class="modal-sub" *ngIf="stegoModal.capacity as cap">
+            Portador: {{ cap.carrier_format | uppercase }}
+            <span *ngIf="cap.width && cap.height"> ({{ cap.width }}×{{ cap.height }} px)</span>
+            · Capacidad oculta: <strong>{{ formatSize(cap.max_payload_bytes) }}</strong>
+          </p>
+        </div>
+        <button class="modal-x" (click)="closeStegoModal()" title="Cerrar">
+          <i class="fas fa-times"></i>
+        </button>
+      </div>
+
+      <div class="reveal-loading" *ngIf="stegoModal.loading">
+        <div class="keys-spinner small"></div>
+        <span>Analizando canales LSB y estructura del portador...</span>
+      </div>
+
+      <ng-container *ngIf="!stegoModal.loading">
+        <!-- Resultado de Verificación / Extracción actual -->
+        <div class="stego-extract-card" *ngIf="stegoModal.extracted as ext"
+          [class.is-valid]="ext.found && ext.signature_valid"
+          [class.is-legacy]="ext.found && !ext.signature_valid">
+          <div class="stego-ext-head">
+            <span *ngIf="!ext.found"><i class="fas fa-magnifying-glass"></i> Este archivo aún no posee sello esteganográfico oculto.</span>
+            <span *ngIf="ext.found && ext.signature_valid">
+              <i class="fas fa-circle-check"></i> Sello Esteganográfico Verificado · <code>{{ ext.signature }}</code>
+            </span>
+            <span *ngIf="ext.found && !ext.signature_valid">
+              <i class="fas fa-triangle-exclamation"></i> Sello detectado (Legacy u otra llave): {{ ext.legacy_seal || ext.signature }}
+            </span>
+            <button type="button" class="recovery-chip-btn" (click)="verifyStegoNow()" [disabled]="stegoModal.extracting">
+              <i class="fas fa-rotate"></i> Re-verificar
+            </button>
+          </div>
+
+          <div class="stego-payload-view" *ngIf="ext.payload as p">
+            <div><strong>Autor:</strong> {{ p.author }} · <span class="muted">{{ formatDate(p.timestamp) }}</span></div>
+            <div class="stego-secret-msg">{{ p.secret_message }}</div>
+          </div>
+        </div>
+
+        <!-- Formulario para Incrustar Nuevo Payload Oculto Cifrado -->
+        <div class="form-grid">
+          <div class="form-field">
+            <label>Autor / Identidad del Sello</label>
+            <div class="keys-input">
+              <i class="fas fa-user-lock"></i>
+              <input type="text" [(ngModel)]="stegoModal.author" placeholder="ej: operador@sandra" />
+            </div>
+          </div>
+
+          <div class="form-field">
+            <label>Archivo de salida esteganografiado</label>
+            <div class="keys-input">
+              <i class="fas fa-file-export"></i>
+              <input type="text" [(ngModel)]="stegoModal.outPath" />
+            </div>
+          </div>
+
+          <div class="form-field full">
+            <label>Mensaje o Payload Secreto (se cifra con XChaCha20-Poly1305 + firma sdr_sig_)</label>
+            <textarea
+              class="recovery-textarea"
+              rows="3"
+              [(ngModel)]="stegoModal.secretMessage"
+              placeholder="Escriba la huella de trazabilidad, metadato confidencial o secreto que quedará oculto de forma invisible..."></textarea>
+          </div>
+        </div>
+
+        <div class="import-notice" *ngIf="stegoModal.lastEmbedResult as res">
+          <i class="fas fa-circle-check"></i>
+          <span>
+            Generado en <strong>{{ res.output_path }}</strong> ({{ res.embedded_bytes }} B ocultos)
+            · Firma: <code>{{ res.signature }}</code>
+            <span *ngIf="res.psnr_db"> · Fidelidad PSNR: {{ res.psnr_db }} dB</span>
+          </span>
+        </div>
+
+        <div class="keys-error" *ngIf="stegoModal.error">
+          <i class="fas fa-circle-exclamation"></i> {{ stegoModal.error }}
+        </div>
+
+        <div class="modal-actions">
+          <button class="keys-btn ghost" (click)="closeStegoModal()">Cerrar</button>
+          <button class="keys-btn primary" (click)="runStegoEmbed()" [disabled]="stegoModal.embedding">
+            <i class="fas fa-circle-notch fa-spin" *ngIf="stegoModal.embedding"></i>
+            <i class="fas fa-fingerprint" *ngIf="!stegoModal.embedding"></i>
+            {{ stegoModal.embedding ? 'Incrustando...' : 'Incrustar Esteganografía Cifrada' }}
+          </button>
+        </div>
+      </ng-container>
     </div>
   </div>
 

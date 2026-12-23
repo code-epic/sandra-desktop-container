@@ -327,10 +327,10 @@
 /* Angle Steps Grid */
 .angle-steps-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 8px;
   width: 100%;
-  max-width: 380px;
+  max-width: 370px;
   margin: 12px auto 6px auto;
 }
 

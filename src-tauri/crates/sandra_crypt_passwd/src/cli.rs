@@ -121,6 +121,112 @@ pub enum Commands {
         #[arg(long, default_value = "sdr_signing.key")]
         out: PathBuf,
     },
+    /// Explora archivos locales aplicando patrones glob y selectores (type:, size:, header:, sealed:)
+    Scan {
+        /// Directorio o archivo a explorar
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Patrón glob o texto (ej: "*.pdf", "contrato")
+        #[arg(short, long)]
+        pattern: Option<String>,
+        /// Selectores combinados (ej: "type:pdf,zip size:>10KB header:locked")
+        #[arg(short, long)]
+        select: Option<String>,
+        /// Profundidad máxima de búsqueda
+        #[arg(short, long, default_value_t = 2)]
+        depth: usize,
+    },
+    /// Cifra archivos de gran volumen (.sdr), carpetas completas (.sdrpack) o lotes por selector con firma única sdr_sig_
+    Protect {
+        /// Ruta del archivo o carpeta a proteger
+        target: PathBuf,
+        /// Ruta de salida opcional
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+        /// Si se aplica sobre carpeta en modo --batch, filtra con selectores
+        #[arg(short, long)]
+        select: Option<String>,
+        /// Cifra cada archivo individualmente (.sdr) en vez de empaquetar carpeta en .sdrpack
+        #[arg(long)]
+        batch: bool,
+        /// Elimina el archivo origen tras cifrar y verificar
+        #[arg(long)]
+        wipe: bool,
+    },
+    /// Verifica la firma única sdr_sig_ y descifra un contenedor .sdr o carpeta .sdrpack
+    Unprotect {
+        /// Ruta del contenedor .sdr o .sdrpack
+        target: PathBuf,
+        /// Ruta de destino opcional
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+        /// Solo verifica firma única y cadena Merkle sin escribir en disco
+        #[arg(long)]
+        verify_only: bool,
+    },
+    /// Protege, desbloquea o inspecciona cabeceras mágicas (HeaderGuard O(1))
+    Header {
+        /// Acción: lock | unlock | inspect
+        action: String,
+        /// Archivo o carpeta objetivo
+        target: PathBuf,
+        /// Selectores opcionales cuando target es una carpeta
+        #[arg(short, long)]
+        select: Option<String>,
+    },
+    /// Lista o previsualiza en memoria el contenido de un archivo .zip o .sdrpack sin extraer a disco
+    Zip {
+        /// Acción: ls | cat
+        action: String,
+        /// Ruta del archivo .zip o .sdrpack
+        archive: PathBuf,
+        /// Filtro para 'ls' o ruta interna exacta para 'cat'
+        entry: Option<String>,
+    },
+    /// Inspecciona o edita documentos PDF (metadatos, páginas, marca de agua, gobernanza No-Print)
+    Pdf {
+        /// Acción: info | edit
+        action: String,
+        /// Ruta del documento PDF
+        file: PathBuf,
+        /// Ruta de salida (para 'edit')
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        author: Option<String>,
+        #[arg(long)]
+        watermark: Option<String>,
+        /// Páginas 1-based separadas por coma a eliminar (ej: "2,4")
+        #[arg(long)]
+        delete_pages: Option<String>,
+        /// Rotación en grados (90, 180, 270)
+        #[arg(long)]
+        rotate: Option<i64>,
+        /// Aplica política No-Print y sello firmado
+        #[arg(long)]
+        no_print: bool,
+        /// Bloquea cabecera con HeaderGuard tras guardar
+        #[arg(long)]
+        lock_header: bool,
+    },
+    /// Incrusta, verifica o mide capacidad esteganográfica en imágenes (PNG/JPEG) y PDF
+    Stego {
+        /// Acción: capacity | embed | verify
+        action: String,
+        /// Archivo portador (PNG, JPEG o PDF)
+        file: PathBuf,
+        /// Archivo de salida (requerido para 'embed')
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+        /// Mensaje o payload secreto a cifrar e incrustar
+        #[arg(short, long)]
+        message: Option<String>,
+        /// Identidad del firmante
+        #[arg(short, long, default_value = "sandra_operator")]
+        author: String,
+    },
     /// Muestra el manual completo estilo man page integrado en el programa
     Manual,
 }

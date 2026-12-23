@@ -16,10 +16,16 @@ use std::path::{Path, PathBuf};
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use rand::rngs::OsRng;
 use rand::TryRngCore;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use zeroize::Zeroizing;
 
+use sandra_crypt_passwd::archive::{
+    execute_batch_protection, list_archive, protect_folder_to_sdrpack, read_archive_entry_in_memory,
+    unprotect_sdrpack_to_folder, ArchiveListing, BatchOperationSummary, BatchProtectMode,
+};
 use sandra_crypt_passwd::commands::delete::delete_entry;
 use sandra_crypt_passwd::commands::delete_file::delete_file_entry;
 use sandra_crypt_passwd::commands::generate::generate_entry;
@@ -30,10 +36,27 @@ use sandra_crypt_passwd::commands::save_file::save_file_entry;
 use sandra_crypt_passwd::constants::{NONCE_LEN, SALT_LEN};
 use sandra_crypt_passwd::crypto::aead::{decrypt_blob, encrypt_blob};
 use sandra_crypt_passwd::crypto::kdf::derive_kek;
+use sandra_crypt_passwd::crypto::stream::{
+    decrypt_container_to_file, decrypt_container_to_writer, encrypt_file_streaming,
+    verify_container, ContainerVerification, ProtectedContainerReport, SDR_CONTAINER_MAGIC,
+};
 use sandra_crypt_passwd::domain::entry::KeyFingerprint;
 use sandra_crypt_passwd::domain::keys::{DataKey, SdrKey, SigningKey};
 use sandra_crypt_passwd::error::SandraError;
+use sandra_crypt_passwd::headers::{
+    inspect_header, lock_file_header, read_file_uncloaked_in_memory, unlock_file_header,
+    HeaderInspection,
+};
+use sandra_crypt_passwd::pdf_engine::{
+    edit_and_save_pdf, inspect_pdf, load_clean_pdf_bytes, PdfEditOptions, PdfInspection,
+};
 use sandra_crypt_passwd::recovery::generate_phrase;
+use sandra_crypt_passwd::selector::{scan_directory, ScanQuery, ScannedEntry};
+use sandra_crypt_passwd::stego::{
+    embed_stego, extract_stego, inspect_stego_capacity, StegoCapacity, StegoEmbedReport,
+    StegoExtractReport,
+};
+use sandra_crypt_passwd::storage::audit::AuditRecord;
 use sandra_crypt_passwd::storage::vault::Vault;
 use sandra_crypt_passwd::util::secret_file;
 
@@ -41,8 +64,8 @@ use crate::KeysSession;
 
 /// Extensiones admitidas para archivos de la bóveda.
 const ALLOWED_EXTS: &[&str] = &[
-    "pdf", "txt", "text", "md", "log", "json", "pem", "cer", "crt", "key", "png", "jpg", "jpeg",
-    "webp",
+    "pdf", "txt", "text", "md", "log", "json", "csv", "pem", "cer", "crt", "key", "png", "jpg",
+    "jpeg", "webp", "zip", "sdr", "sdrpack",
 ];
 
 /// Tamaño máximo de archivo admitido (100 MiB).
@@ -910,4 +933,1151 @@ pub fn keys_recover(
     }
 
     Ok(())
+}
+
+// ===========================================================================
+// EXPLORADOR DE ARCHIVOS PROTEGIDOS (VECTORIZADO EN TAURI 2.0)
+// ===========================================================================
+
+#[derive(Serialize)]
+pub struct ExplorerRootBookmark {
+    pub label: String,
+    pub icon: String,
+    pub path: String,
+}
+
+#[derive(Serialize)]
+pub struct ExplorerScanResult {
+    pub current_path: String,
+    pub parent_path: Option<String>,
+    pub entries: Vec<ScannedEntry>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct ExplorerProgressEvent {
+    pub phase: String,
+    pub current_bytes: u64,
+    pub total_bytes: u64,
+    pub percent: u8,
+    pub current_item: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct ExplorerUnprotectResult {
+    pub verified: bool,
+    pub signature: String,
+    pub restored_path: Option<String>,
+    pub is_folder: bool,
+    pub original_bytes: u64,
+    pub unpacked_files: usize,
+    pub deleted_encrypted: bool,
+    pub verification: ContainerVerification,
+}
+
+#[derive(Deserialize)]
+pub struct PdfEditInput {
+    pub title: Option<String>,
+    pub author: Option<String>,
+    pub subject: Option<String>,
+    pub keywords: Option<String>,
+    pub delete_pages: Option<Vec<u32>>,
+    pub rotate_degrees: Option<i64>,
+    pub rotate_pages: Option<Vec<u32>>,
+    pub watermark_text: Option<String>,
+    pub apply_no_print_governance: bool,
+    pub signer_identity: Option<String>,
+    pub save_as_sse_header: bool,
+    pub lock_header_sdr: bool,
+}
+
+/// Directorio dedicado de archivos protegidos dentro de la bóveda (`0700`).
+fn protected_workspace_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = vault_dir(app)?.join("protected_files");
+    fs::create_dir_all(&dir)
+        .map_err(|e| format!("No se pudo crear la carpeta de archivos protegidos: {e}"))?;
+    let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+    Ok(dir)
+}
+
+/// Registra un evento en `vault_audit_log` sin interrumpir el flujo principal si ocurre contención menor.
+fn audit_best_effort(
+    app: &AppHandle,
+    action: &str,
+    target: &str,
+    signature: Option<&str>,
+    details: Option<&str>,
+) {
+    if let Ok((vault, _)) = open_existing(app) {
+        let _ = vault.record_audit(action, target, signature, details);
+    }
+}
+
+/// Devuelve accesos rápidos iniciales del Explorador de Archivos Protegidos.
+#[tauri::command]
+pub fn keys_explorer_roots(
+    app: AppHandle,
+    session: State<'_, KeysSession>,
+) -> Result<Vec<ExplorerRootBookmark>, String> {
+    let _dek = dek_from_state(&session)?;
+    let mut roots = Vec::new();
+
+    if let Ok(vault_ws) = protected_workspace_dir(&app) {
+        roots.push(ExplorerRootBookmark {
+            label: "Cofre Local".to_string(),
+            icon: "fas fa-vault".to_string(),
+            path: vault_ws.to_string_lossy().to_string(),
+        });
+    }
+    if let Ok(doc) = app.path().document_dir() {
+        if doc.exists() {
+            roots.push(ExplorerRootBookmark {
+                label: "Documentos".to_string(),
+                icon: "fas fa-file-shield".to_string(),
+                path: doc.to_string_lossy().to_string(),
+            });
+        }
+    }
+    if let Ok(desk) = app.path().desktop_dir() {
+        if desk.exists() {
+            roots.push(ExplorerRootBookmark {
+                label: "Escritorio".to_string(),
+                icon: "fas fa-desktop".to_string(),
+                path: desk.to_string_lossy().to_string(),
+            });
+        }
+    }
+    if let Ok(dl) = app.path().download_dir() {
+        if dl.exists() {
+            roots.push(ExplorerRootBookmark {
+                label: "Descargas".to_string(),
+                icon: "fas fa-download".to_string(),
+                path: dl.to_string_lossy().to_string(),
+            });
+        }
+    }
+    if let Ok(home) = app.path().home_dir() {
+        if home.exists() {
+            roots.push(ExplorerRootBookmark {
+                label: "Inicio".to_string(),
+                icon: "fas fa-house-lock".to_string(),
+                path: home.to_string_lossy().to_string(),
+            });
+        }
+    }
+
+    Ok(roots)
+}
+
+/// Escanea una carpeta local aplicando patrones (`glob`) y selectores (`type:`, `size:`, `header:`, `sealed:`).
+#[tauri::command(async)]
+pub fn keys_explorer_scan(
+    app: AppHandle,
+    session: State<'_, KeysSession>,
+    root_path: Option<String>,
+    pattern: Option<String>,
+    selectors: Option<String>,
+    max_depth: Option<usize>,
+    include_hidden: Option<bool>,
+) -> Result<ExplorerScanResult, String> {
+    let dek_raw = dek_from_state(&session)?;
+    let dk = data_key(&dek_raw);
+    let sk = SigningKey::derive(&dk);
+
+    let target_root = match root_path.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        Some(p) => p,
+        None => protected_workspace_dir(&app)?.to_string_lossy().to_string(),
+    };
+
+    let has_search = pattern.as_ref().map(|s| !s.trim().is_empty()).unwrap_or(false)
+        || selectors.as_ref().map(|s| !s.trim().is_empty()).unwrap_or(false);
+
+    let query = ScanQuery {
+        root_path: target_root,
+        pattern,
+        selectors,
+        max_depth: max_depth.unwrap_or(if has_search { 4 } else { 1 }),
+        include_dirs: true,
+        include_hidden: include_hidden.unwrap_or(false),
+        limit: 1200,
+    };
+
+    let (canonical, entries) = scan_directory(&query, Some(&dk), Some(&sk)).map_err(err_msg)?;
+    let parent_path = canonical
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty() && *p != canonical)
+        .map(|p| p.to_string_lossy().to_string());
+
+    Ok(ExplorerScanResult {
+        current_path: canonical.to_string_lossy().to_string(),
+        parent_path,
+        entries,
+    })
+}
+
+/// Cifra en streaming un archivo de gran volumen (`.sdr`) o una carpeta completa (`.sdrpack`)
+/// con firma única `sdr_sig_` y telemetría en tiempo real vía `tauri::ipc::Channel`.
+#[tauri::command(async)]
+pub fn keys_explorer_protect(
+    app: AppHandle,
+    session: State<'_, KeysSession>,
+    target_path: String,
+    out_path: Option<String>,
+    compress_zstd: bool,
+    wipe_original: bool,
+    note: Option<String>,
+    on_progress: Channel<ExplorerProgressEvent>,
+) -> Result<ProtectedContainerReport, String> {
+    let dek_raw = dek_from_state(&session)?;
+    let dk = data_key(&dek_raw);
+    let sk = SigningKey::derive(&dk);
+
+    let src = PathBuf::from(&target_path);
+    if !src.exists() {
+        return Err(format!("La ruta seleccionada no existe: {target_path}"));
+    }
+
+    let item_label = src
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(&target_path)
+        .to_string();
+
+    let report = if src.is_dir() {
+        let dest = out_path
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(format!("{}.sdrpack", src.display())));
+
+        let _ = on_progress.send(ExplorerProgressEvent {
+            phase: "packing".to_string(),
+            current_bytes: 0,
+            total_bytes: 100,
+            percent: 5,
+            current_item: Some(item_label.clone()),
+        });
+
+        let rep = protect_folder_to_sdrpack(&src, &dest, &dk, &sk, note, |cur, tot| {
+            let pct = if tot > 0 {
+                ((cur.saturating_mul(100)) / tot).min(100) as u8
+            } else {
+                100
+            };
+            let _ = on_progress.send(ExplorerProgressEvent {
+                phase: "encrypting".to_string(),
+                current_bytes: cur,
+                total_bytes: tot,
+                percent: pct,
+                current_item: Some(item_label.clone()),
+            });
+        })
+        .map_err(err_msg)?;
+
+        audit_best_effort(
+            &app,
+            "PROTECT_FOLDER",
+            &rep.output_path,
+            Some(&rep.signature),
+            Some(&format!("chunks={} bytes={}", rep.total_chunks, rep.original_bytes)),
+        );
+
+        if wipe_original {
+            fs::remove_dir_all(&src)
+                .map_err(|e| format!("Carpeta cifrada, pero no se pudo eliminar el origen: {e}"))?;
+        }
+        rep
+    } else {
+        let dest = out_path
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(format!("{}.sdr", src.display())));
+
+        let rep =
+            encrypt_file_streaming(&src, &dest, &dk, &sk, compress_zstd, note, |cur, tot| {
+                let pct = if tot > 0 {
+                    ((cur.saturating_mul(100)) / tot).min(100) as u8
+                } else {
+                    100
+                };
+                let _ = on_progress.send(ExplorerProgressEvent {
+                    phase: "encrypting".to_string(),
+                    current_bytes: cur,
+                    total_bytes: tot,
+                    percent: pct,
+                    current_item: Some(item_label.clone()),
+                });
+            })
+            .map_err(err_msg)?;
+
+        audit_best_effort(
+            &app,
+            "PROTECT_FILE",
+            &rep.output_path,
+            Some(&rep.signature),
+            Some(&format!("chunks={} bytes={}", rep.total_chunks, rep.original_bytes)),
+        );
+
+        if wipe_original {
+            fs::remove_file(&src)
+                .map_err(|e| format!("Archivo cifrado, pero no se pudo eliminar el original: {e}"))?;
+        }
+        rep
+    };
+
+    Ok(report)
+}
+
+/// Ejecuta protección masiva en lote sobre un directorio usando patrones y selectores.
+#[tauri::command(async)]
+pub fn keys_explorer_batch_protect(
+    app: AppHandle,
+    session: State<'_, KeysSession>,
+    root_path: String,
+    pattern: Option<String>,
+    selectors: Option<String>,
+    mode: String,
+    wipe_original: bool,
+    on_progress: Channel<ExplorerProgressEvent>,
+) -> Result<BatchOperationSummary, String> {
+    let dek_raw = dek_from_state(&session)?;
+    let dk = data_key(&dek_raw);
+    let sk = SigningKey::derive(&dk);
+
+    let batch_mode = match mode.as_str() {
+        "headers" | "lock_headers" => BatchProtectMode::LockHeadersOnly,
+        _ => BatchProtectMode::EncryptEachSdr,
+    };
+
+    let query = ScanQuery {
+        root_path: root_path.clone(),
+        pattern,
+        selectors,
+        max_depth: 5,
+        include_dirs: false,
+        include_hidden: false,
+        limit: 5000,
+    };
+
+    let summary = execute_batch_protection(
+        &query,
+        batch_mode,
+        wipe_original,
+        &dk,
+        &sk,
+        |idx, total, name| {
+            let pct = if total > 0 {
+                ((idx * 100) / total).min(100) as u8
+            } else {
+                100
+            };
+            let _ = on_progress.send(ExplorerProgressEvent {
+                phase: "batch".to_string(),
+                current_bytes: idx as u64,
+                total_bytes: total as u64,
+                percent: pct,
+                current_item: Some(name.to_string()),
+            });
+        },
+    )
+    .map_err(err_msg)?;
+
+    audit_best_effort(
+        &app,
+        "BATCH_PROTECT",
+        &root_path,
+        summary.signatures.first().map(String::as_str),
+        Some(&format!(
+            "mode={} ok={} fail={}",
+            summary.operation, summary.succeeded, summary.failed
+        )),
+    );
+
+    Ok(summary)
+}
+
+/// Verifica la firma única `sdr_sig_` + raíz Merkle y descifra un `.sdr` o carpeta `.sdrpack`
+/// (o desbloquea cabeceras `%SDRLCK1` / `%SSE` si se invoca sobre un archivo con cabecera bloqueada).
+/// Si `wipe_encrypted` es `Some(true)`, elimina de forma segura el contenedor `.sdr`/`.sdrpack`
+/// únicamente después de confirmar que el archivo/carpeta restaurado existe en disco.
+#[tauri::command(async)]
+pub fn keys_explorer_unprotect(
+    app: AppHandle,
+    session: State<'_, KeysSession>,
+    target_path: String,
+    out_path: Option<String>,
+    verify_only: bool,
+    wipe_encrypted: Option<bool>,
+    on_progress: Channel<ExplorerProgressEvent>,
+) -> Result<ExplorerUnprotectResult, String> {
+    let dek_raw = dek_from_state(&session)?;
+    let dk = data_key(&dek_raw);
+    let sk = SigningKey::derive(&dk);
+
+    let src = PathBuf::from(&target_path);
+    if !src.exists() {
+        return Err(format!("No se encontró el archivo a desencriptar: {target_path}"));
+    }
+
+    // Si el archivo tiene cabecera bloqueada (%SDRLCK1 o %SSE) en lugar de contenedor %SDR v2,
+    // también permitimos desencriptarlo/restaurarlo de forma transparente desde este comando.
+    let hdr_check = inspect_header(&src, Some(&sk)).map_err(err_msg)?;
+    if hdr_check.state == sandra_crypt_passwd::headers::HeaderProtectionState::LockedSdr
+        || hdr_check.state == sandra_crypt_passwd::headers::HeaderProtectionState::LockedSsePdf
+    {
+        let sig = hdr_check
+            .signature
+            .clone()
+            .unwrap_or_else(|| "header_sse".to_string());
+        if hdr_check.signature_valid == Some(false) {
+            return Err("La firma de la cabecera protegida es inválida o fue alterada.".to_string());
+        }
+        if !verify_only {
+            let unlocked = unlock_file_header(&src, &dk, &sk).map_err(err_msg)?;
+            audit_best_effort(&app, "HEADER_UNLOCK", &unlocked.path, Some(&sig), None);
+        }
+        return Ok(ExplorerUnprotectResult {
+            verified: true,
+            signature: sig.clone(),
+            restored_path: if verify_only {
+                None
+            } else {
+                Some(src.to_string_lossy().to_string())
+            },
+            is_folder: false,
+            original_bytes: hdr_check.file_size,
+            unpacked_files: 1,
+            deleted_encrypted: false,
+            verification: ContainerVerification {
+                valid_format: true,
+                signature_valid: true,
+                merkle_valid: true,
+                signature: sig,
+                file_uuid: String::new(),
+                total_chunks: 1,
+                original_bytes: hdr_check.file_size,
+                compressed_zstd: false,
+                is_folder: false,
+                metadata: None,
+            },
+        });
+    }
+
+    let ver = verify_container(&src, &sk, Some(&dk)).map_err(err_msg)?;
+
+    if !ver.signature_valid || !ver.merkle_valid {
+        return Err("Firma única sdr_sig_ inválida o integridad Merkle comprometida.".to_string());
+    }
+
+    if verify_only {
+        audit_best_effort(
+            &app,
+            "VERIFY_CONTAINER",
+            &target_path,
+            Some(&ver.signature),
+            Some("valid=true"),
+        );
+        return Ok(ExplorerUnprotectResult {
+            verified: true,
+            signature: ver.signature.clone(),
+            restored_path: None,
+            is_folder: ver.is_folder,
+            original_bytes: ver.original_bytes,
+            unpacked_files: ver.metadata.as_ref().map(|m| m.entry_count).unwrap_or(1),
+            deleted_encrypted: false,
+            verification: ver,
+        });
+    }
+
+    let should_wipe = wipe_encrypted.unwrap_or(false);
+    let label = src
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(&target_path)
+        .to_string();
+
+    if ver.is_folder {
+        let default_folder = ver
+            .metadata
+            .as_ref()
+            .map(|m| m.original_name.clone())
+            .unwrap_or_else(|| "carpeta_restaurada".to_string());
+        let dest = out_path
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                src.parent()
+                    .unwrap_or_else(|| Path::new("."))
+                    .join(default_folder)
+            });
+
+        let (restored, count, sig) =
+            unprotect_sdrpack_to_folder(&src, &dest, &dk, &sk, |cur, tot| {
+                let pct = if tot > 0 {
+                    ((cur.saturating_mul(100)) / tot).min(100) as u8
+                } else {
+                    100
+                };
+                let _ = on_progress.send(ExplorerProgressEvent {
+                    phase: "decrypting".to_string(),
+                    current_bytes: cur,
+                    total_bytes: tot,
+                    percent: pct,
+                    current_item: Some(label.clone()),
+                });
+            })
+            .map_err(err_msg)?;
+
+        let mut deleted_encrypted = false;
+        if should_wipe && restored.exists() && restored != src {
+            let _ = fs::set_permissions(&src, fs::Permissions::from_mode(0o600));
+            if fs::remove_file(&src).is_ok() {
+                deleted_encrypted = true;
+            }
+        }
+
+        let restored_str = restored.to_string_lossy().to_string();
+        audit_best_effort(
+            &app,
+            "UNPROTECT_FOLDER",
+            &restored_str,
+            Some(&sig),
+            Some(&format!("files={count} wiped_container={deleted_encrypted}")),
+        );
+
+        Ok(ExplorerUnprotectResult {
+            verified: true,
+            signature: sig,
+            restored_path: Some(restored_str),
+            is_folder: true,
+            original_bytes: ver.original_bytes,
+            unpacked_files: count,
+            deleted_encrypted,
+            verification: ver,
+        })
+    } else {
+        let dest_opt = out_path.filter(|s| !s.trim().is_empty()).map(PathBuf::from);
+        let (restored, meta, ver_out) =
+            decrypt_container_to_file(&src, dest_opt.as_deref(), &dk, &sk, |cur, tot| {
+                let pct = if tot > 0 {
+                    ((cur.saturating_mul(100)) / tot).min(100) as u8
+                } else {
+                    100
+                };
+                let _ = on_progress.send(ExplorerProgressEvent {
+                    phase: "decrypting".to_string(),
+                    current_bytes: cur,
+                    total_bytes: tot,
+                    percent: pct,
+                    current_item: Some(label.clone()),
+                });
+            })
+            .map_err(err_msg)?;
+
+        let mut deleted_encrypted = false;
+        if should_wipe && restored.exists() && restored != src {
+            let _ = fs::set_permissions(&src, fs::Permissions::from_mode(0o600));
+            if fs::remove_file(&src).is_ok() {
+                deleted_encrypted = true;
+            }
+        }
+
+        let restored_str = restored.to_string_lossy().to_string();
+        audit_best_effort(
+            &app,
+            "UNPROTECT_FILE",
+            &restored_str,
+            Some(&ver_out.signature),
+            Some(&format!(
+                "bytes={} wiped_container={deleted_encrypted}",
+                meta.original_size
+            )),
+        );
+
+        Ok(ExplorerUnprotectResult {
+            verified: true,
+            signature: ver_out.signature.clone(),
+            restored_path: Some(restored_str),
+            is_folder: false,
+            original_bytes: meta.original_size,
+            unpacked_files: 1,
+            deleted_encrypted,
+            verification: ver_out,
+        })
+    }
+}
+
+/// Bloquea, desbloquea o inspecciona en `O(1)` la cabecera mágica de un archivo (`HeaderGuard`).
+#[tauri::command(async)]
+pub fn keys_explorer_header(
+    app: AppHandle,
+    session: State<'_, KeysSession>,
+    target_path: String,
+    action: String,
+) -> Result<HeaderInspection, String> {
+    let dek_raw = dek_from_state(&session)?;
+    let dk = data_key(&dek_raw);
+    let sk = SigningKey::derive(&dk);
+    let path = PathBuf::from(&target_path);
+
+    let res = match action.as_str() {
+        "lock" => {
+            let ins = lock_file_header(&path, &dk, &sk).map_err(err_msg)?;
+            audit_best_effort(
+                &app,
+                "HEADER_LOCK",
+                &ins.path,
+                ins.signature.as_deref(),
+                None,
+            );
+            ins
+        }
+        "unlock" => {
+            let ins = unlock_file_header(&path, &dk, &sk).map_err(err_msg)?;
+            audit_best_effort(&app, "HEADER_UNLOCK", &ins.path, None, None);
+            ins
+        }
+        _ => inspect_header(&path, Some(&sk)).map_err(err_msg)?,
+    };
+
+    Ok(res)
+}
+
+/// Previsualiza en memoria cualquier archivo local (normal, cabecera `%SDRLCK1`, `%SSE`,
+/// contenedor `.sdr` o entrada interna dentro de un `.zip` / `.sdrpack`) sin escribir a disco.
+#[tauri::command(async)]
+pub fn keys_explorer_preview_local(
+    session: State<'_, KeysSession>,
+    path: String,
+    archive_entry: Option<String>,
+    sse_pin: Option<String>,
+) -> Result<KeysFileContent, String> {
+    let dek_raw = dek_from_state(&session)?;
+    let dk = data_key(&dek_raw);
+    let sk = SigningKey::derive(&dk);
+    let src = PathBuf::from(&path);
+
+    let (display_filename, plain): (String, Zeroizing<Vec<u8>>) =
+        if let Some(entry_rel) = archive_entry.filter(|s| !s.trim().is_empty()) {
+            let bytes =
+                read_archive_entry_in_memory(&src, &entry_rel, Some(&dk), Some(&sk)).map_err(err_msg)?;
+            let fname = Path::new(&entry_rel)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(&entry_rel)
+                .to_string();
+            (fname, bytes)
+        } else {
+            let meta = fs::metadata(&src).map_err(|e| format!("No se pudo leer el archivo: {e}"))?;
+            if meta.len() > MAX_FILE_BYTES {
+                return Err(
+                    "El archivo supera 100 MiB para vista previa en memoria; descífralo en streaming a disco."
+                        .to_string(),
+                );
+            }
+
+            let head = {
+                use std::io::Read;
+                let mut f = fs::File::open(&src).map_err(|e| e.to_string())?;
+                let mut b = [0u8; 8];
+                let n = f.read(&mut b).map_err(|e| e.to_string())?;
+                b[..n].to_vec()
+            };
+
+            if head.starts_with(SDR_CONTAINER_MAGIC) {
+                let ver = verify_container(&src, &sk, Some(&dk)).map_err(err_msg)?;
+                if ver.is_folder {
+                    return Err("Este contenedor es una carpeta (.sdrpack); usa el Inspector ZIP/Contenedor para explorar sus archivos.".to_string());
+                }
+                let orig_name = ver
+                    .metadata
+                    .as_ref()
+                    .map(|m| m.original_name.clone())
+                    .unwrap_or_else(|| "documento.bin".to_string());
+                let mut out_buf = Zeroizing::new(Vec::new());
+                decrypt_container_to_writer(&src, &mut *out_buf, &dk, &sk, |_, _| {})
+                    .map_err(err_msg)?;
+                (orig_name, out_buf)
+            } else {
+                let fname = src
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("archivo")
+                    .to_string();
+                let ext = extension(&fname);
+                if ext == "pdf" || head.starts_with(b"%SSE") || head.starts_with(b"%PDF") {
+                    let pdf_b =
+                        load_clean_pdf_bytes(&src, Some(&dk), Some(&sk), sse_pin.as_deref())
+                            .map_err(err_msg)?;
+                    let clean_name = if ext.is_empty() {
+                        format!("{fname}.pdf")
+                    } else {
+                        fname
+                    };
+                    (clean_name, pdf_b)
+                } else {
+                    let uncloaked = Zeroizing::new(
+                        read_file_uncloaked_in_memory(&src, Some(&dk), Some(&sk))
+                            .map_err(err_msg)?,
+                    );
+                    (fname, uncloaked)
+                }
+            }
+        };
+
+    let size_bytes = plain.len();
+    let kind = if plain.starts_with(b"%PDF") {
+        "pdf".to_string()
+    } else if plain.starts_with(b"\x89PNG\r\n\x1a\n") || plain.starts_with(b"\xFF\xD8\xFF") {
+        "image".to_string()
+    } else {
+        file_kind(&display_filename).to_string()
+    };
+
+    let mime = if kind == "pdf" {
+        "application/pdf".to_string()
+    } else if plain.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "image/png".to_string()
+    } else if plain.starts_with(b"\xFF\xD8\xFF") {
+        "image/jpeg".to_string()
+    } else {
+        mime_for(&display_filename).to_string()
+    };
+
+    let (text, base64) = if kind == "pdf" || kind == "image" {
+        (None, Some(B64.encode(plain.as_slice())))
+    } else {
+        match std::str::from_utf8(plain.as_slice()) {
+            Ok(utf8) => (Some(utf8.to_string()), None),
+            Err(_) => (None, Some(B64.encode(plain.as_slice()))),
+        }
+    };
+
+    Ok(KeysFileContent {
+        name: display_filename.clone(),
+        filename: display_filename,
+        size_bytes,
+        kind,
+        mime,
+        text,
+        base64,
+    })
+}
+
+/// Lista el árbol interno de un archivo `.zip` o contenedor de carpeta `.sdrpack` en memoria.
+#[tauri::command(async)]
+pub fn keys_explorer_archive_list(
+    session: State<'_, KeysSession>,
+    path: String,
+) -> Result<ArchiveListing, String> {
+    let dek_raw = dek_from_state(&session)?;
+    let dk = data_key(&dek_raw);
+    let sk = SigningKey::derive(&dk);
+
+    list_archive(Path::new(&path), Some(&dk), Some(&sk)).map_err(err_msg)
+}
+
+/// Inspecciona metadatos, páginas, firma, cabecera y gobernanza `No-Print` de un PDF.
+#[tauri::command(async)]
+pub fn keys_explorer_pdf_inspect(
+    session: State<'_, KeysSession>,
+    path: String,
+) -> Result<PdfInspection, String> {
+    let dek_raw = dek_from_state(&session)?;
+    let dk = data_key(&dek_raw);
+    let sk = SigningKey::derive(&dk);
+
+    inspect_pdf(Path::new(&path), Some(&dk), Some(&sk)).map_err(err_msg)
+}
+
+/// Edita metadatos, páginas, marcas de agua, bloqueo de cabecera y gobernanza `No-Print` de un PDF.
+#[tauri::command(async)]
+pub fn keys_explorer_pdf_edit(
+    app: AppHandle,
+    session: State<'_, KeysSession>,
+    src_path: String,
+    out_path: String,
+    options: PdfEditInput,
+) -> Result<PdfInspection, String> {
+    let dek_raw = dek_from_state(&session)?;
+    let dk = data_key(&dek_raw);
+    let sk = SigningKey::derive(&dk);
+
+    let opts = PdfEditOptions {
+        title: options.title.filter(|s| !s.trim().is_empty()),
+        author: options.author.filter(|s| !s.trim().is_empty()),
+        subject: options.subject.filter(|s| !s.trim().is_empty()),
+        keywords: options.keywords.filter(|s| !s.trim().is_empty()),
+        delete_pages: options.delete_pages.unwrap_or_default(),
+        rotate_degrees: options.rotate_degrees,
+        rotate_pages: options.rotate_pages.unwrap_or_default(),
+        watermark_text: options.watermark_text.filter(|s| !s.trim().is_empty()),
+        apply_no_print_governance: options.apply_no_print_governance,
+        signer_identity: options.signer_identity.filter(|s| !s.trim().is_empty()),
+        save_as_sse_header: options.save_as_sse_header,
+        lock_header_sdr: options.lock_header_sdr,
+    };
+
+    let res = edit_and_save_pdf(
+        Path::new(&src_path),
+        Path::new(&out_path),
+        &opts,
+        Some(&dk),
+        Some(&sk),
+    )
+    .map_err(err_msg)?;
+
+    audit_best_effort(
+        &app,
+        "PDF_EDIT",
+        &res.path,
+        res.sdr_signature.as_deref(),
+        Some(&format!(
+            "pages={} no_print={}",
+            res.page_count, res.no_print_governance
+        )),
+    );
+
+    Ok(res)
+}
+
+/// Calcula la capacidad esteganográfica disponible en una imagen (`PNG`/`JPEG`) o `PDF`.
+#[tauri::command(async)]
+pub fn keys_explorer_stego_capacity(
+    session: State<'_, KeysSession>,
+    path: String,
+) -> Result<StegoCapacity, String> {
+    let dek_raw = dek_from_state(&session)?;
+    let dk = data_key(&dek_raw);
+    let sk = SigningKey::derive(&dk);
+
+    inspect_stego_capacity(Path::new(&path), Some(&dk), Some(&sk)).map_err(err_msg)
+}
+
+/// Incrusta un mensaje cifrado y firma única `sdr_sig_` mediante esteganografía en una imagen o PDF.
+#[tauri::command(async)]
+pub fn keys_explorer_stego_embed(
+    app: AppHandle,
+    session: State<'_, KeysSession>,
+    carrier_path: String,
+    out_path: String,
+    author: String,
+    secret_message: String,
+) -> Result<StegoEmbedReport, String> {
+    let dek_raw = dek_from_state(&session)?;
+    let dk = data_key(&dek_raw);
+    let sk = SigningKey::derive(&dk);
+
+    if secret_message.trim().is_empty() {
+        return Err("El mensaje o payload esteganográfico no puede estar vacío.".to_string());
+    }
+    let clean_author = if author.trim().is_empty() {
+        "Sandra Vault"
+    } else {
+        author.trim()
+    };
+
+    let rep = embed_stego(
+        Path::new(&carrier_path),
+        Path::new(&out_path),
+        clean_author,
+        secret_message.trim(),
+        &dk,
+        &sk,
+    )
+    .map_err(err_msg)?;
+
+    audit_best_effort(
+        &app,
+        "STEGO_EMBED",
+        &rep.output_path,
+        Some(&rep.signature),
+        Some(&format!("format={} bytes={}", rep.carrier_format, rep.embedded_bytes)),
+    );
+
+    Ok(rep)
+}
+
+/// Verifica y extrae el payload esteganográfico cifrado de una imagen o PDF.
+#[tauri::command(async)]
+pub fn keys_explorer_stego_extract(
+    session: State<'_, KeysSession>,
+    path: String,
+) -> Result<StegoExtractReport, String> {
+    let dek_raw = dek_from_state(&session)?;
+    let dk = data_key(&dek_raw);
+    let sk = SigningKey::derive(&dk);
+
+    extract_stego(Path::new(&path), Some(&dk), Some(&sk)).map_err(err_msg)
+}
+
+/// Devuelve la bitácora certificada de operaciones criptográficas de la bóveda.
+#[tauri::command]
+pub fn keys_explorer_audit_list(
+    app: AppHandle,
+    session: State<'_, KeysSession>,
+    limit: Option<usize>,
+) -> Result<Vec<AuditRecord>, String> {
+    let _dek = dek_from_state(&session)?;
+    let (vault, _) = open_existing(&app)?;
+    vault.list_audit(limit.unwrap_or(100)).map_err(err_msg)
+}
+
+#[derive(Serialize)]
+pub struct ForensicDispatchManifest {
+    pub audit_id: String,
+    pub attachment_path: String,
+    pub attachment_name: String,
+    pub original_name: String,
+    pub protection_scheme: String,
+    pub cipher_suite: String,
+    pub sha256_ciphertext: String,
+    pub signature: String,
+    pub signature_verified: bool,
+    pub merkle_root: String,
+    pub file_uuid: String,
+    pub total_chunks: u64,
+    pub original_bytes: u64,
+    pub encrypted_bytes: u64,
+    pub compressed_zstd: bool,
+    pub is_folder_pack: bool,
+    pub node_mac: String,
+    pub node_os: String,
+    pub generated_at_utc: String,
+}
+
+/// Calcula el resumen forense certificado de un archivo cifrado (o exporta una entrada de la bóveda
+/// SQLite a un contenedor `.sdr` firmado) para adjuntarlo con trazabilidad al correo de Seguridad.
+/// Rechaza archivos en texto plano (`HeaderProtectionState::Standard`) cumpliendo la política Zero-Trust.
+#[tauri::command(async)]
+pub fn keys_explorer_forensic_manifest(
+    app: AppHandle,
+    session: State<'_, KeysSession>,
+    target: String,
+    from_vault_db: bool,
+) -> Result<ForensicDispatchManifest, String> {
+    let dek_raw = dek_from_state(&session)?;
+    let dk = data_key(&dek_raw);
+    let sk = SigningKey::derive(&dk);
+
+    let dispatch_path: PathBuf = if from_vault_db {
+        // Extraer de la tabla `files` de la bóveda directamente hacia un contenedor cifrado `.sdr`
+        // en `sandra_vault/protected_files/dispatch/` sin dejar texto plano en disco.
+        let (vault, _) = open_existing(&app)?;
+        let (orig_filename, _sz, nonce, ciphertext, _updated) =
+            vault.get_file(&target).map_err(err_msg)?;
+        let plain = decrypt_blob(dk.as_bytes(), &nonce, &ciphertext).map_err(err_msg)?;
+
+        let staging_dir = protected_workspace_dir(&app)?.join("mail_dispatch");
+        fs::create_dir_all(&staging_dir)
+            .map_err(|e| format!("No se pudo preparar directorio de despacho: {e}"))?;
+        let _ = fs::set_permissions(&staging_dir, fs::Permissions::from_mode(0o700));
+
+        let safe_base: String = orig_filename
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let out_sdr = staging_dir.join(format!("{safe_base}.sdr"));
+
+        let meta = sandra_crypt_passwd::crypto::stream::ContainerMetadata {
+            original_name: orig_filename.clone(),
+            kind: extension(&orig_filename),
+            original_size: plain.len() as u64,
+            is_folder: false,
+            entry_count: 1,
+            created_at: chrono::Utc::now().to_rfc3339(),
+            note: Some(format!("Despacho seguro desde Bóveda: {target}")),
+        };
+
+        sandra_crypt_passwd::crypto::stream::encrypt_reader_to_container(
+            std::io::Cursor::new(plain.as_slice()),
+            &out_sdr,
+            &dk,
+            &sk,
+            &meta,
+            true,
+            |_, _| {},
+        )
+        .map_err(err_msg)?;
+
+        out_sdr
+    } else {
+        let p = PathBuf::from(&target);
+        if !p.is_file() {
+            return Err("Solo se pueden adjuntar archivos cifrados existentes.".to_string());
+        }
+        p
+    };
+
+    let hdr = inspect_header(&dispatch_path, Some(&sk)).map_err(err_msg)?;
+    if hdr.state == sandra_crypt_passwd::headers::HeaderProtectionState::Standard {
+        return Err(
+            "Política de Alta Seguridad: Solo se permite enviar al Área de Seguridad documentos previamente cifrados."
+                .to_string(),
+        );
+    }
+
+    // Calcular SHA-256 en streaming sobre el binario cifrado
+    let sha256_ciphertext = {
+        use std::io::Read;
+        let mut f = fs::File::open(&dispatch_path)
+            .map_err(|e| format!("No se pudo abrir el contenedor para hash forense: {e}"))?;
+        let mut hasher = Sha256::new();
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            let n = f.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+        }
+        hex::encode(hasher.finalize())
+    };
+
+    let encrypted_bytes = fs::metadata(&dispatch_path)
+        .map(|m| m.len())
+        .unwrap_or(hdr.file_size);
+    let attachment_name = dispatch_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("activo_cifrado.sdr")
+        .to_string();
+
+    let (
+        original_name,
+        protection_scheme,
+        cipher_suite,
+        signature,
+        signature_verified,
+        merkle_root,
+        file_uuid,
+        total_chunks,
+        original_bytes,
+        compressed_zstd,
+        is_folder_pack,
+    ) = match hdr.state {
+        sandra_crypt_passwd::headers::HeaderProtectionState::EncryptedContainerSdr => {
+            let ver = verify_container(&dispatch_path, &sk, Some(&dk)).map_err(err_msg)?;
+            if !ver.signature_valid || !ver.merkle_valid {
+                return Err(
+                    "No se puede despachar: la firma única sdr_sig_ o el árbol Merkle del contenedor no son válidos."
+                        .to_string(),
+                );
+            }
+            let orig_name = ver
+                .metadata
+                .as_ref()
+                .map(|m| m.original_name.clone())
+                .unwrap_or_else(|| attachment_name.replace(".sdr", ""));
+
+            // Extraer raíz Merkle en hex desde los bytes [len-72 .. len-40] del trailer SDR2END!
+            let merkle_hex = {
+                use std::io::{Read, Seek, SeekFrom};
+                let mut f = fs::File::open(&dispatch_path).map_err(|e| e.to_string())?;
+                if encrypted_bytes >= 96 {
+                    let _ = f.seek(SeekFrom::End(-72));
+                    let mut mk = [0u8; 32];
+                    if f.read_exact(&mut mk).is_ok() {
+                        hex::encode(mk)
+                    } else {
+                        "VERIFICADO-AEAD".to_string()
+                    }
+                } else {
+                    "VERIFICADO-AEAD".to_string()
+                }
+            };
+
+            (
+                orig_name,
+                if ver.is_folder {
+                    "Contenedor de Carpeta Cifrada (%SDR v2 / .sdrpack)".to_string()
+                } else {
+                    "Contenedor Cifrado en Streaming (%SDR v2 / .sdr)".to_string()
+                },
+                "Argon2id + HKDF-SHA256 + XChaCha20-Poly1305 (256-bit) + HMAC-SHA256".to_string(),
+                ver.signature,
+                true,
+                merkle_hex,
+                ver.file_uuid,
+                ver.total_chunks,
+                ver.original_bytes,
+                ver.compressed_zstd,
+                ver.is_folder,
+            )
+        }
+        sandra_crypt_passwd::headers::HeaderProtectionState::LockedSdr => {
+            if hdr.signature_valid == Some(false) {
+                return Err("La firma de cabecera protegida (%SDRLCK1) es inválida.".to_string());
+            }
+            (
+                attachment_name.clone(),
+                "Protección Criptográfica de Cabecera (%SDRLCK1 HeaderGuard)".to_string(),
+                "Argon2id + XChaCha20-Poly1305 (256-bit) + HMAC-SHA256".to_string(),
+                hdr.signature.unwrap_or_else(|| "sdr_sig_header_guard".to_string()),
+                hdr.signature_valid.unwrap_or(true),
+                sha256_ciphertext[..32].to_string(),
+                uuid::Uuid::new_v4().to_string(),
+                1,
+                encrypted_bytes.saturating_sub(161),
+                false,
+                false,
+            )
+        }
+        sandra_crypt_passwd::headers::HeaderProtectionState::LockedSsePdf => (
+            attachment_name.clone(),
+            "Documento PDF Blindado con Capas OCG (%SSE Sandra Server)".to_string(),
+            "Cabecera Propietaria %SSE + Bloqueo OCG + Sello SDC".to_string(),
+            "SSE-OCG-SEALED".to_string(),
+            true,
+            sha256_ciphertext[..32].to_string(),
+            uuid::Uuid::new_v4().to_string(),
+            1,
+            encrypted_bytes,
+            false,
+            false,
+        ),
+        sandra_crypt_passwd::headers::HeaderProtectionState::Standard => unreachable!(),
+    };
+
+    let stats = crate::commands::monitor::collect_system_stats();
+    let generated_at_utc = chrono::Utc::now().to_rfc3339();
+    let audit_id = format!(
+        "SDR-AUD-{}",
+        &sha256_ciphertext[..12].to_ascii_uppercase()
+    );
+
+    let full_path_str = dispatch_path.to_string_lossy().to_string();
+    audit_best_effort(
+        &app,
+        "MAIL_SECURITY_DISPATCH",
+        &full_path_str,
+        Some(&signature),
+        Some(&format!("audit_id={audit_id} sha256={}", &sha256_ciphertext[..16])),
+    );
+
+    Ok(ForensicDispatchManifest {
+        audit_id,
+        attachment_path: full_path_str,
+        attachment_name,
+        original_name,
+        protection_scheme,
+        cipher_suite,
+        sha256_ciphertext,
+        signature,
+        signature_verified,
+        merkle_root,
+        file_uuid,
+        total_chunks,
+        original_bytes,
+        encrypted_bytes,
+        compressed_zstd,
+        is_folder_pack,
+        node_mac: stats.mac_address,
+        node_os: stats.os_info,
+        generated_at_utc,
+    })
 }

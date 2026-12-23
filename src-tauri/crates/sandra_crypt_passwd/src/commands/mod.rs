@@ -11,6 +11,7 @@ pub mod list;
 pub mod recover;
 pub mod save;
 pub mod save_file;
+pub mod security_ops;
 pub mod signing_key;
 pub mod verify;
 pub mod view_file;
@@ -52,6 +53,65 @@ pub fn dispatch(cli: Cli) -> Result<()> {
         Some(Commands::Export { out }) => export::run(&cli.db, &out),
         Some(Commands::Recover) => recover::run(&cli.db),
         Some(Commands::ExportSk { out }) => signing_key::run(&cli.db, &out),
+        Some(Commands::Scan {
+            path,
+            pattern,
+            select,
+            depth,
+        }) => security_ops::run_scan(&cli.db, &path, pattern, select, depth),
+        Some(Commands::Protect {
+            target,
+            out,
+            select,
+            batch,
+            wipe,
+        }) => security_ops::run_protect(&cli.db, &target, out, select, batch, wipe),
+        Some(Commands::Unprotect {
+            target,
+            out,
+            verify_only,
+        }) => security_ops::run_unprotect(&cli.db, &target, out, verify_only),
+        Some(Commands::Header {
+            action,
+            target,
+            select,
+        }) => security_ops::run_header(&cli.db, &action, &target, select),
+        Some(Commands::Zip {
+            action,
+            archive,
+            entry,
+        }) => security_ops::run_zip(&cli.db, &action, &archive, entry),
+        Some(Commands::Pdf {
+            action,
+            file,
+            out,
+            title,
+            author,
+            watermark,
+            delete_pages,
+            rotate,
+            no_print,
+            lock_header,
+        }) => security_ops::run_pdf(
+            &cli.db,
+            &action,
+            &file,
+            out,
+            title,
+            author,
+            watermark,
+            delete_pages,
+            rotate,
+            no_print,
+            lock_header,
+        ),
+        Some(Commands::Stego {
+            action,
+            file,
+            out,
+            message,
+            author,
+        }) => security_ops::run_stego(&cli.db, &action, &file, out, message, &author),
         Some(Commands::Shell) | None => shell::run(&cli.db),
     }
 }

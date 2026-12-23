@@ -1,4 +1,6 @@
+use std::collections::HashMap;
 use tauri::http::{header::CONTENT_TYPE, response::Builder, Response};
+use tauri::AppHandle;
 
 pub const SANDRA_CONTAINER_ORIGIN: &str = "sandra-app://localhost";
 
@@ -15,6 +17,76 @@ pub fn apply_sandra_upstream_headers(
     if remote_url.starts_with("https://") {
         req = req.header("X-Forwarded-Proto", "https");
     }
+    req
+}
+
+/// Premisa global de seguridad: toda invocación proxy que apunte a `v1/api/*`
+/// lleva garantizadas las cabeceras `X-Device-Context`, `X-Timestamp` y `Web-API-key`
+/// (más `Authorization: Bearer <jwt>` si la petición entrante aún no incluye `Authorization`).
+pub fn apply_sandra_v1_api_headers(
+    mut req: reqwest::blocking::RequestBuilder,
+    app_handle: &AppHandle,
+    remote_url: &str,
+    explicit_hash: Option<&str>,
+    explicit_jwt: Option<&str>,
+    audit_headers: &mut HashMap<String, String>,
+) -> reqwest::blocking::RequestBuilder {
+    if !remote_url.to_ascii_lowercase().contains("/v1/api/") {
+        return req;
+    }
+
+    let active_conn = if explicit_hash.is_none() || explicit_jwt.is_none() {
+        super::remote::get_active_connection(app_handle)
+    } else {
+        None
+    };
+
+    let resolved_hash = explicit_hash
+        .filter(|h| !h.trim().is_empty())
+        .map(|h| h.to_string())
+        .or_else(|| {
+            active_conn
+                .as_ref()
+                .and_then(|c| c.hash.clone())
+                .filter(|h| !h.trim().is_empty())
+        })
+        .unwrap_or_default();
+
+    if let Ok((device_ctx, timestamp, web_api_key)) =
+        crate::commands::api::compute_sandra_security_triplet(&resolved_hash)
+    {
+        req = req
+            .header("X-Device-Context", &device_ctx)
+            .header("X-Timestamp", &timestamp)
+            .header("Web-API-key", &web_api_key);
+        audit_headers.insert("X-Device-Context".to_string(), device_ctx);
+        audit_headers.insert("X-Timestamp".to_string(), timestamp);
+        audit_headers.insert("Web-API-key".to_string(), web_api_key);
+    }
+
+    let has_auth = audit_headers
+        .keys()
+        .any(|k| k.eq_ignore_ascii_case("authorization"));
+
+    if !has_auth {
+        let resolved_jwt = explicit_jwt
+            .filter(|j| !j.trim().is_empty())
+            .map(|j| j.trim().to_string())
+            .or_else(|| {
+                active_conn
+                    .as_ref()
+                    .and_then(|c| c.jwt.clone())
+                    .map(|j| j.trim().to_string())
+                    .filter(|j| !j.is_empty())
+            });
+
+        if let Some(jwt) = resolved_jwt {
+            let bearer = format!("Bearer {}", jwt);
+            req = req.header("Authorization", &bearer);
+            audit_headers.insert("Authorization".to_string(), bearer);
+        }
+    }
+
     req
 }
 

@@ -6,7 +6,9 @@ import {
 import { CommonModule } from "@angular/common";
 import { FormsModule } from "@angular/forms";
 import { DomSanitizer, SafeResourceUrl } from "@angular/platform-browser";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
+import { AppStateService } from "../../core/services/app-state.service";
+import { SecurityService } from "../../core/services/security.service";
 
 /**
  * Contratos de datos devueltos por el backend Rust.
@@ -78,6 +80,139 @@ interface ToastState {
 
 type KeyFormMode = "generate" | "save";
 
+type HeaderProtectionState =
+  | "Standard"
+  | "LockedSdr"
+  | "LockedSsePdf"
+  | "EncryptedContainerSdr";
+
+interface ExplorerBookmark {
+  label: string;
+  icon: string;
+  path: string;
+}
+
+interface ScannedExplorerEntry {
+  name: string;
+  path: string;
+  rel_path: string;
+  is_dir: boolean;
+  size_bytes: number;
+  modified_unix: number;
+  extension: string;
+  kind: "folder" | "pdf" | "zip" | "image" | "sdr" | "text" | "binary" | string;
+  header_state: HeaderProtectionState;
+  detected_format: string;
+  signature: string | null;
+  signature_valid: boolean | null;
+  has_stego_seal: boolean;
+}
+
+interface ExplorerScanResponse {
+  current_path: string;
+  parent_path: string | null;
+  entries: ScannedExplorerEntry[];
+}
+
+interface ExplorerProgressEvent {
+  phase: string;
+  current_bytes: number;
+  total_bytes: number;
+  percent: number;
+  current_item: string | null;
+}
+
+interface ArchiveEntryInfo {
+  path: string;
+  name: string;
+  is_dir: boolean;
+  compressed_bytes: number;
+  uncompressed_bytes: number;
+  crc32_hex: string | null;
+  compression_method: string;
+  kind: string;
+}
+
+interface ArchiveListing {
+  archive_path: string;
+  format: string;
+  total_entries: number;
+  total_uncompressed_bytes: number;
+  signature: string | null;
+  signature_valid: boolean | null;
+  entries: ArchiveEntryInfo[];
+}
+
+interface PdfInspection {
+  path: string;
+  version: string;
+  page_count: number;
+  title: string | null;
+  author: string | null;
+  subject: string | null;
+  keywords: string | null;
+  sdc_seal: string | null;
+  sdr_signature: string | null;
+  signature_valid: boolean | null;
+  header_state: HeaderProtectionState;
+  has_ocg_censorship: boolean;
+  no_print_governance: boolean;
+  allowed_permissions: string[];
+}
+
+interface StegoCapacity {
+  path: string;
+  carrier_format: string;
+  width: number | null;
+  height: number | null;
+  max_payload_bytes: number;
+  currently_sealed: boolean;
+}
+
+interface StegoExtractReport {
+  found: boolean;
+  signature_valid: boolean;
+  signature: string | null;
+  legacy_seal: string | null;
+  payload: {
+    author: string;
+    secret_message: string;
+    timestamp: string;
+    carrier_kind: string;
+  } | null;
+}
+
+interface AuditRecord {
+  id: number;
+  action: string;
+  target: string;
+  signature: string | null;
+  details: string | null;
+  created_at: string;
+}
+
+interface ForensicDispatchManifest {
+  audit_id: string;
+  attachment_path: string;
+  attachment_name: string;
+  original_name: string;
+  protection_scheme: string;
+  cipher_suite: string;
+  sha256_ciphertext: string;
+  signature: string;
+  signature_verified: boolean;
+  merkle_root: string;
+  file_uuid: string;
+  total_chunks: number;
+  original_bytes: number;
+  encrypted_bytes: number;
+  compressed_zstd: boolean;
+  is_folder_pack: boolean;
+  node_mac: string;
+  node_os: string;
+  generated_at_utc: string;
+}
+
 const INACTIVITY_LIMIT_MS = 5 * 60 * 1000;
 
 @Component({
@@ -123,13 +258,108 @@ export class KeysComponent implements OnInit, OnDestroy {
   showPhraseModal = false;
 
   // --- Listado ---
-  activeTab: "keys" | "files" = "keys";
+  activeTab: "keys" | "files" | "explorer" | "audit" = "keys";
   keys: KeyEntry[] = [];
   files: FileEntry[] = [];
   listLoading = false;
   keySearch = "";
   fileSearch = "";
   categoryFilter = "all";
+
+  // --- Explorador de Archivos Protegidos ---
+  explorerBookmarks: ExplorerBookmark[] = [];
+  explorerPath = "";
+  explorerParentPath: string | null = null;
+  explorerPathInput = "";
+  explorerPattern = "";
+  explorerSelectors = "";
+  explorerQuickChip = "all";
+  explorerRecursive = false;
+  explorerIncludeHidden = false;
+  explorerEntries: ScannedExplorerEntry[] = [];
+  explorerLoading = false;
+  explorerBusy = false;
+  explorerProgress = {
+    active: false,
+    phase: "",
+    percent: 0,
+    currentItem: "",
+  };
+
+  // --- Modal Inspector ZIP / .sdrpack ---
+  archiveModal = {
+    show: false,
+    loading: false,
+    filter: "",
+    listing: null as ArchiveListing | null,
+  };
+
+  // --- Modal Editor y Gobernanza PDF ---
+  pdfModal = {
+    show: false,
+    loading: false,
+    saving: false,
+    error: "",
+    srcPath: "",
+    outPath: "",
+    info: null as PdfInspection | null,
+    form: {
+      title: "",
+      author: "",
+      subject: "",
+      keywords: "",
+      watermarkText: "",
+      deletePagesRaw: "",
+      rotateDegrees: 0,
+      applyNoPrint: true,
+      signerIdentity: "Sandra Vault Operator",
+      saveAsSse: false,
+      lockHeaderSdr: false,
+    },
+  };
+
+  // --- Modal Estudio Esteganográfico (Imágenes & PDF) ---
+  stegoModal = {
+    show: false,
+    loading: false,
+    embedding: false,
+    extracting: false,
+    error: "",
+    carrierPath: "",
+    outPath: "",
+    author: "sandra_vault",
+    secretMessage: "",
+    capacity: null as StegoCapacity | null,
+    extracted: null as StegoExtractReport | null,
+    lastEmbedResult: null as {
+      output_path: string;
+      signature: string;
+      psnr_db: number | null;
+      embedded_bytes: number;
+    } | null,
+  };
+
+  // --- Bitácora de Auditoría ---
+  auditLogs: AuditRecord[] = [];
+  auditLoading = false;
+
+  // --- Modal de Opciones al Cifrar / Desencriptar en el Explorador ---
+  cryptoPrompt = {
+    show: false,
+    kind: "encrypt-single" as
+      | "encrypt-single"
+      | "encrypt-current-folder"
+      | "encrypt-batch"
+      | "decrypt-single",
+    targetItem: null as ScannedExplorerEntry | null,
+    targetLabel: "",
+    outputHint: "",
+    customOutPath: "",
+    /** Al cifrar: true = conservar original, false = borrar original sin cifrar */
+    keepOriginalOnEncrypt: true,
+    /** Al desencriptar: true = borrar el contenedor .sdr/.sdrpack original tras restaurar */
+    deleteEncryptedOnDecrypt: true,
+  };
 
   /** Estado de firma conocido por login (solo tras revelar la clave). */
   signatures: Record<string, string> = {};
@@ -220,11 +450,18 @@ export class KeysComponent implements OnInit, OnDestroy {
     this.lastActivity = Date.now();
   };
 
+  // --- Envío forense hacia Área de Seguridad ---
+  dispatchingMail = false;
+
   // --- Toast local ---
   toast: ToastState = { show: false, message: "", type: "info" };
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
 
-  constructor(private sanitizer: DomSanitizer) {}
+  constructor(
+    private sanitizer: DomSanitizer,
+    private appState: AppStateService,
+    private securityService: SecurityService,
+  ) {}
 
   ngOnInit(): void {
     this.startInactivityWatch();
@@ -284,6 +521,9 @@ export class KeysComponent implements OnInit, OnDestroy {
         entries: this.keys.length,
         files: this.files.length,
       };
+      if (this.explorerBookmarks.length === 0) {
+        void this.initExplorer();
+      }
     } catch (e) {
       this.showToast("No se pudo leer la bóveda: " + this.errMsg(e), "error");
     } finally {
@@ -1420,6 +1660,1090 @@ export class KeysComponent implements OnInit, OnDestroy {
     this.keySearch = "";
     this.fileSearch = "";
     this.categoryFilter = "all";
+    this.explorerBookmarks = [];
+    this.explorerEntries = [];
+    this.explorerPath = "";
+    this.explorerPathInput = "";
+    this.explorerParentPath = null;
+    this.explorerPattern = "";
+    this.explorerSelectors = "";
+    this.explorerQuickChip = "all";
+    this.explorerProgress = { active: false, phase: "", percent: 0, currentItem: "" };
+    this.closeArchiveModal();
+    this.closePdfModal();
+    this.closeStegoModal();
+    this.closeCryptoPrompt();
+    this.auditLogs = [];
+  }
+
+  // ==========================================================================
+  // Explorador de Archivos Protegidos, ZIP, PDF, Cabeceras y Esteganografía
+  // ==========================================================================
+
+  switchTab(tab: "keys" | "files" | "explorer" | "audit"): void {
+    this.activeTab = tab;
+    if (tab === "explorer") {
+      if (!this.explorerPath) {
+        void this.initExplorer();
+      } else {
+        void this.scanExplorer();
+      }
+    } else if (tab === "audit") {
+      void this.loadAuditLogs();
+    }
+  }
+
+  async initExplorer(): Promise<void> {
+    if (!this.unlocked) return;
+    try {
+      this.explorerBookmarks =
+        (await invoke<ExplorerBookmark[]>("keys_explorer_roots")) || [];
+      const initial =
+        this.explorerPath ||
+        (this.explorerBookmarks.length > 0 ? this.explorerBookmarks[0].path : "");
+      await this.scanExplorer(initial);
+    } catch (e) {
+      this.showToast("Error iniciando explorador: " + this.errMsg(e), "error");
+    }
+  }
+
+  async scanExplorer(targetPath?: string): Promise<void> {
+    if (!this.unlocked) return;
+    this.explorerLoading = true;
+    try {
+      const rootToScan =
+        targetPath !== undefined
+          ? targetPath
+          : this.explorerPathInput.trim() || this.explorerPath;
+
+      const res = await invoke<ExplorerScanResponse>("keys_explorer_scan", {
+        rootPath: rootToScan || null,
+        pattern: this.explorerPattern.trim() || null,
+        selectors: this.explorerSelectors.trim() || null,
+        maxDepth: this.explorerRecursive ? 5 : 1,
+        includeHidden: this.explorerIncludeHidden,
+      });
+
+      this.explorerPath = res.current_path;
+      this.explorerPathInput = res.current_path;
+      this.explorerParentPath = res.parent_path;
+      this.explorerEntries = res.entries || [];
+    } catch (e) {
+      this.showToast("No se pudo explorar la ruta: " + this.errMsg(e), "error");
+    } finally {
+      this.explorerLoading = false;
+    }
+  }
+
+  navigateUpExplorer(): void {
+    if (this.explorerParentPath) {
+      void this.scanExplorer(this.explorerParentPath);
+    }
+  }
+
+  async pickExplorerFolder(): Promise<void> {
+    try {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const selected = await open({
+        directory: true,
+        multiple: false,
+        title: "Seleccionar carpeta para el Explorador Protegido",
+      });
+      const folder = Array.isArray(selected) ? selected[0] : selected;
+      if (folder) {
+        await this.scanExplorer(String(folder));
+      }
+    } catch (e) {
+      this.showToast("No se pudo seleccionar carpeta: " + this.errMsg(e), "error");
+    }
+  }
+
+  applyQuickSelectorChip(chip: string): void {
+    this.explorerQuickChip = chip;
+    switch (chip) {
+      case "pdf":
+        this.explorerSelectors = "type:pdf";
+        break;
+      case "zip":
+        this.explorerSelectors = "type:zip,sdr";
+        break;
+      case "image":
+        this.explorerSelectors = "type:image";
+        break;
+      case "locked":
+        this.explorerSelectors = "header:locked";
+        break;
+      case "stego":
+        this.explorerSelectors = "sealed:true";
+        break;
+      default:
+        this.explorerSelectors = "";
+        break;
+    }
+    void this.scanExplorer();
+  }
+
+  clearExplorerFilters(): void {
+    this.explorerPattern = "";
+    this.explorerSelectors = "";
+    this.explorerQuickChip = "all";
+    this.explorerRecursive = false;
+    void this.scanExplorer();
+  }
+
+  onExplorerItemActivate(item: ScannedExplorerEntry): void {
+    if (item.is_dir) {
+      void this.scanExplorer(item.path);
+      return;
+    }
+    if (item.kind === "zip" || item.extension === "sdrpack") {
+      void this.openArchiveInspector(item);
+      return;
+    }
+    if (item.header_state === "EncryptedContainerSdr") {
+      this.askUnprotectExplorerEntry(item);
+      return;
+    }
+    void this.previewLocalExplorerFile(item.path);
+  }
+
+  private buildProgressChannel(defaultPhase: string): Channel<ExplorerProgressEvent> {
+    const ch = new Channel<ExplorerProgressEvent>();
+    this.explorerProgress = {
+      active: true,
+      phase: defaultPhase,
+      percent: 2,
+      currentItem: "",
+    };
+    ch.onmessage = (ev) => {
+      this.explorerProgress = {
+        active: true,
+        phase: ev.phase || defaultPhase,
+        percent: Math.max(0, Math.min(100, ev.percent || 0)),
+        currentItem: ev.current_item || "",
+      };
+    };
+    return ch;
+  }
+
+  // ---------- Diálogo interactivo Cifrar / Desencriptar ----------
+
+  askProtectExplorerEntry(item: ScannedExplorerEntry): void {
+    if (this.explorerBusy) return;
+    const outExt = item.is_dir ? ".sdrpack" : ".sdr";
+    this.cryptoPrompt = {
+      show: true,
+      kind: "encrypt-single",
+      targetItem: item,
+      targetLabel: item.name,
+      outputHint: `${item.name}${outExt}`,
+      customOutPath: "",
+      keepOriginalOnEncrypt: true,
+      deleteEncryptedOnDecrypt: true,
+    };
+  }
+
+  async askProtectCurrentFolderAsPack(): Promise<void> {
+    if (!this.explorerPath || this.explorerBusy) return;
+    try {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const baseName = this.basename(this.explorerPath) || "carpeta";
+      const parentBase = this.explorerParentPath || this.explorerPath;
+      const outPath = await save({
+        defaultPath: `${parentBase}/${baseName}.sdrpack`,
+        filters: [{ name: "Contenedor Sandra Pack", extensions: ["sdrpack"] }],
+      });
+      if (!outPath) return;
+
+      this.cryptoPrompt = {
+        show: true,
+        kind: "encrypt-current-folder",
+        targetItem: null,
+        targetLabel: baseName,
+        outputHint: this.basename(String(outPath)),
+        customOutPath: String(outPath),
+        keepOriginalOnEncrypt: true,
+        deleteEncryptedOnDecrypt: true,
+      };
+    } catch (e) {
+      this.showToast("No se pudo elegir destino: " + this.errMsg(e), "error");
+    }
+  }
+
+  askBatchEncryptSdr(): void {
+    if (!this.explorerPath || this.explorerBusy) return;
+    this.cryptoPrompt = {
+      show: true,
+      kind: "encrypt-batch",
+      targetItem: null,
+      targetLabel: `Archivos filtrados en «${this.basename(this.explorerPath)}»`,
+      outputHint: "*.sdr con firma única sdr_sig_",
+      customOutPath: "",
+      keepOriginalOnEncrypt: true,
+      deleteEncryptedOnDecrypt: true,
+    };
+  }
+
+  askUnprotectExplorerEntry(item: ScannedExplorerEntry): void {
+    if (this.explorerBusy) return;
+    const restoredHint = item.name.replace(/\.(sdrpack|sdr)$/i, "") || `${item.name}_restaurado`;
+    this.cryptoPrompt = {
+      show: true,
+      kind: "decrypt-single",
+      targetItem: item,
+      targetLabel: item.name,
+      outputHint: restoredHint,
+      customOutPath: "",
+      keepOriginalOnEncrypt: true,
+      deleteEncryptedOnDecrypt: true,
+    };
+  }
+
+  closeCryptoPrompt(): void {
+    this.cryptoPrompt.show = false;
+    this.cryptoPrompt.targetItem = null;
+    this.cryptoPrompt.customOutPath = "";
+  }
+
+  async confirmCryptoPrompt(): Promise<void> {
+    if (!this.cryptoPrompt.show || this.explorerBusy) return;
+    const kind = this.cryptoPrompt.kind;
+    const item = this.cryptoPrompt.targetItem;
+    const customOut = this.cryptoPrompt.customOutPath.trim() || null;
+    const wipeOriginalOnEncrypt = !this.cryptoPrompt.keepOriginalOnEncrypt;
+    const wipeEncryptedOnDecrypt = this.cryptoPrompt.deleteEncryptedOnDecrypt;
+
+    this.closeCryptoPrompt();
+
+    if (kind === "encrypt-single" && item) {
+      await this.protectExplorerEntry(item, wipeOriginalOnEncrypt);
+    } else if (kind === "encrypt-current-folder" && customOut) {
+      await this.executeProtectCurrentFolder(customOut, wipeOriginalOnEncrypt);
+    } else if (kind === "encrypt-batch") {
+      await this.executeBatchSdrProtection(wipeOriginalOnEncrypt);
+    } else if (kind === "decrypt-single" && item) {
+      await this.executeUnprotectContainer(item, wipeEncryptedOnDecrypt, customOut);
+    }
+  }
+
+  async protectExplorerEntry(
+    item: ScannedExplorerEntry,
+    wipeOriginal: boolean = false,
+  ): Promise<void> {
+    if (this.explorerBusy) return;
+    this.explorerBusy = true;
+    const onProgress = this.buildProgressChannel(
+      item.is_dir ? "Empaquetando carpeta (.sdrpack)" : "Cifrando en streaming (.sdr)",
+    );
+    try {
+      const rep = await invoke<{
+        output_path: string;
+        signature: string;
+        total_chunks: number;
+      }>("keys_explorer_protect", {
+        targetPath: item.path,
+        outPath: null,
+        compressZstd: true,
+        wipeOriginal,
+        note: null,
+        onProgress,
+      });
+      this.showToast(
+        wipeOriginal
+          ? `Cifrado (${rep.signature.slice(0, 16)}…) y original eliminado`
+          : `Cifrado (${rep.signature.slice(0, 16)}…) conservando el original`,
+        "success",
+      );
+      await this.scanExplorer();
+    } catch (e) {
+      this.showToast("Error al proteger: " + this.errMsg(e), "error");
+    } finally {
+      this.explorerBusy = false;
+      this.explorerProgress.active = false;
+    }
+  }
+
+  private async executeProtectCurrentFolder(
+    outPath: string,
+    wipeOriginal: boolean,
+  ): Promise<void> {
+    if (!this.explorerPath || this.explorerBusy) return;
+    const srcFolder = this.explorerPath;
+    const fallbackParent = this.explorerParentPath;
+    this.explorerBusy = true;
+    const onProgress = this.buildProgressChannel("Cifrando carpeta completa");
+    try {
+      const rep = await invoke<{ output_path: string; signature: string }>(
+        "keys_explorer_protect",
+        {
+          targetPath: srcFolder,
+          outPath,
+          compressZstd: true,
+          wipeOriginal,
+          note: "Respaldo de carpeta completa",
+          onProgress,
+        },
+      );
+      this.showToast(
+        wipeOriginal
+          ? `Carpeta cifrada y carpeta original eliminada`
+          : `Carpeta cifrada (${rep.signature.slice(0, 16)}…) conservando original`,
+        "success",
+      );
+      if (wipeOriginal && fallbackParent) {
+        await this.scanExplorer(fallbackParent);
+      } else {
+        await this.scanExplorer();
+      }
+    } catch (e) {
+      this.showToast("Error empaquetando carpeta: " + this.errMsg(e), "error");
+    } finally {
+      this.explorerBusy = false;
+      this.explorerProgress.active = false;
+    }
+  }
+
+  private async executeBatchSdrProtection(wipeOriginal: boolean): Promise<void> {
+    if (!this.explorerPath || this.explorerBusy) return;
+    this.explorerBusy = true;
+    const onProgress = this.buildProgressChannel("Cifrando lote (.sdr)");
+    try {
+      const sum = await invoke<{
+        succeeded: number;
+        failed: number;
+      }>("keys_explorer_batch_protect", {
+        rootPath: this.explorerPath,
+        pattern: this.explorerPattern.trim() || null,
+        selectors: this.explorerSelectors.trim() || null,
+        mode: "sdr",
+        wipeOriginal,
+        onProgress,
+      });
+      this.showToast(
+        `Lote completado: ${sum.succeeded} cifrados (${
+          wipeOriginal ? "originales eliminados" : "originales conservados"
+        })`,
+        sum.failed > 0 ? "warning" : "success",
+      );
+      await this.scanExplorer();
+    } catch (e) {
+      this.showToast("Error en lote: " + this.errMsg(e), "error");
+    } finally {
+      this.explorerBusy = false;
+      this.explorerProgress.active = false;
+    }
+  }
+
+  async runBatchExplorerProtection(mode: "sdr" | "headers"): Promise<void> {
+    if (!this.explorerPath || this.explorerBusy) return;
+    if (mode === "sdr") {
+      this.askBatchEncryptSdr();
+      return;
+    }
+    this.askConfirm(
+      "Bloqueo masivo de cabeceras",
+      `Se bloquearán las cabeceras mágicas (HeaderGuard %SDRLCK1) de los archivos filtrados en «${this.basename(
+        this.explorerPath,
+      )}». ¿Continuar?`,
+      async () => {
+        this.explorerBusy = true;
+        const onProgress = this.buildProgressChannel("Bloqueando cabeceras");
+        try {
+          const sum = await invoke<{
+            succeeded: number;
+            failed: number;
+          }>("keys_explorer_batch_protect", {
+            rootPath: this.explorerPath,
+            pattern: this.explorerPattern.trim() || null,
+            selectors: this.explorerSelectors.trim() || null,
+            mode: "headers",
+            wipeOriginal: false,
+            onProgress,
+          });
+          this.showToast(
+            `Cabeceras protegidas: ${sum.succeeded} archivos`,
+            sum.failed > 0 ? "warning" : "success",
+          );
+          await this.scanExplorer();
+        } catch (e) {
+          this.showToast("Error en lote: " + this.errMsg(e), "error");
+        } finally {
+          this.explorerBusy = false;
+          this.explorerProgress.active = false;
+        }
+      },
+      "Bloquear cabeceras",
+    );
+  }
+
+  async verifyContainerOnly(item: ScannedExplorerEntry): Promise<void> {
+    if (this.explorerBusy) return;
+    this.explorerBusy = true;
+    const onProgress = this.buildProgressChannel("Verificando firma sdr_sig_");
+    try {
+      const res = await invoke<{
+        verified: boolean;
+        signature: string;
+      }>("keys_explorer_unprotect", {
+        targetPath: item.path,
+        outPath: null,
+        verifyOnly: true,
+        wipeEncrypted: false,
+        onProgress,
+      });
+      this.showToast(`Firma única auténtica: ${res.signature}`, "success");
+    } catch (e) {
+      this.showToast("Verificación falló: " + this.errMsg(e), "error");
+    } finally {
+      this.explorerBusy = false;
+      this.explorerProgress.active = false;
+    }
+  }
+
+  private async executeUnprotectContainer(
+    item: ScannedExplorerEntry,
+    wipeEncrypted: boolean,
+    customOutPath: string | null = null,
+  ): Promise<void> {
+    if (this.explorerBusy) return;
+    this.explorerBusy = true;
+    const onProgress = this.buildProgressChannel("Desencriptando y restaurando");
+    try {
+      const res = await invoke<{
+        verified: boolean;
+        signature: string;
+        restored_path: string | null;
+        unpacked_files: number;
+        deleted_encrypted: boolean;
+      }>("keys_explorer_unprotect", {
+        targetPath: item.path,
+        outPath: customOutPath,
+        verifyOnly: false,
+        wipeEncrypted,
+        onProgress,
+      });
+      const targetName = this.basename(res.restored_path || item.name);
+      this.showToast(
+        res.deleted_encrypted
+          ? `Restaurado «${targetName}» y eliminado contenedor cifrado`
+          : `Restaurado «${targetName}» conservando contenedor cifrado`,
+        "success",
+      );
+      await this.scanExplorer();
+    } catch (e) {
+      this.showToast("No se pudo desencriptar: " + this.errMsg(e), "error");
+    } finally {
+      this.explorerBusy = false;
+      this.explorerProgress.active = false;
+    }
+  }
+
+  async toggleHeaderGuard(item: ScannedExplorerEntry): Promise<void> {
+    if (this.explorerBusy) return;
+    const isLocked =
+      item.header_state === "LockedSdr" || item.header_state === "LockedSsePdf";
+    const action = isLocked ? "unlock" : "lock";
+    this.explorerBusy = true;
+    try {
+      const ins = await invoke<{
+        state: HeaderProtectionState;
+        signature: string | null;
+      }>("keys_explorer_header", {
+        targetPath: item.path,
+        action,
+      });
+      this.showToast(
+        action === "lock"
+          ? `Cabecera protegida (${(ins.signature || "").slice(0, 16)}…)`
+          : "Cabecera original restaurada",
+        "success",
+      );
+      await this.scanExplorer();
+    } catch (e) {
+      this.showToast("Error en cabecera: " + this.errMsg(e), "error");
+    } finally {
+      this.explorerBusy = false;
+    }
+  }
+
+  async importExplorerFileToVault(item: ScannedExplorerEntry): Promise<void> {
+    const suggested = item.name.replace(/\.[^.]+$/, "") || item.name;
+    this.fileForm = {
+      name: suggested,
+      path: item.path,
+      originalFilename: item.name,
+      deleteOriginal: false,
+    };
+    this.fileFormError = "";
+    this.showFileForm = true;
+  }
+
+  async previewLocalExplorerFile(
+    path: string,
+    archiveEntry: string | null = null,
+  ): Promise<void> {
+    this.closeViewer();
+    const requestId = ++this.viewerRequestId;
+    const label = archiveEntry ? this.basename(archiveEntry) : this.basename(path);
+
+    this.viewer = {
+      ...this.emptyViewer(),
+      show: true,
+      loading: true,
+      name: label,
+      filename: label,
+    };
+
+    try {
+      const res = await invoke<FileView>("keys_explorer_preview_local", {
+        path,
+        archiveEntry,
+        ssePin: null,
+      });
+      if (requestId !== this.viewerRequestId) return;
+
+      this.viewer = {
+        show: true,
+        loading: false,
+        name: res.name || label,
+        filename: res.filename || label,
+        size_bytes: res.size_bytes,
+        kind: res.kind,
+        mime: res.mime || "",
+        text: res.text || "",
+        base64: res.base64 || "",
+        lines: [],
+        truncated: false,
+      };
+
+      if (this.viewer.kind === "text") {
+        const allLines = (this.viewer.text || "").split(/\r?\n/);
+        if (allLines.length > 5000) {
+          this.viewer.lines = allLines.slice(0, 5000);
+          this.viewer.truncated = true;
+        } else {
+          this.viewer.lines = allLines;
+        }
+      } else if (this.viewer.kind === "pdf" || this.viewer.kind === "image") {
+        const mime = this.resolveMime(
+          this.viewer.mime,
+          this.viewer.filename,
+          this.viewer.kind,
+        );
+        const blob = this.base64ToBlob(this.viewer.base64, mime);
+        this.viewerBlobUrl = URL.createObjectURL(blob);
+        if (this.viewer.kind === "pdf") {
+          this.viewerSafeUrl = this.sanitizer.bypassSecurityTrustResourceUrl(
+            this.viewerBlobUrl,
+          );
+        }
+      }
+    } catch (e) {
+      if (requestId !== this.viewerRequestId) return;
+      this.closeViewer();
+      this.showToast("Vista previa no disponible: " + this.errMsg(e), "error");
+    }
+  }
+
+  // ---------- Inspector de ZIP y .sdrpack ----------
+
+  async openArchiveInspector(item: ScannedExplorerEntry): Promise<void> {
+    this.archiveModal = {
+      show: true,
+      loading: true,
+      filter: "",
+      listing: null,
+    };
+    try {
+      const listing = await invoke<ArchiveListing>("keys_explorer_archive_list", {
+        path: item.path,
+      });
+      this.archiveModal.listing = listing;
+    } catch (e) {
+      this.archiveModal.show = false;
+      this.showToast("No se pudo listar el contenedor: " + this.errMsg(e), "error");
+    } finally {
+      this.archiveModal.loading = false;
+    }
+  }
+
+  closeArchiveModal(): void {
+    this.archiveModal = {
+      show: false,
+      loading: false,
+      filter: "",
+      listing: null,
+    };
+  }
+
+  get filteredArchiveEntries(): ArchiveEntryInfo[] {
+    const entries = this.archiveModal.listing?.entries || [];
+    const f = this.archiveModal.filter.trim().toLowerCase();
+    if (!f) return entries;
+    return entries.filter((e) => e.path.toLowerCase().includes(f));
+  }
+
+  previewArchiveEntry(entry: ArchiveEntryInfo): void {
+    if (entry.is_dir || !this.archiveModal.listing) return;
+    void this.previewLocalExplorerFile(
+      this.archiveModal.listing.archive_path,
+      entry.path,
+    );
+  }
+
+  // ---------- Editor y Gobernanza PDF ----------
+
+  async openPdfEditor(item: ScannedExplorerEntry): Promise<void> {
+    const outSuggested = item.path.replace(/(\.pdf)?$/i, "_certificado.pdf");
+    this.pdfModal = {
+      show: true,
+      loading: true,
+      saving: false,
+      error: "",
+      srcPath: item.path,
+      outPath: outSuggested,
+      info: null,
+      form: {
+        title: "",
+        author: "",
+        subject: "",
+        keywords: "",
+        watermarkText: "",
+        deletePagesRaw: "",
+        rotateDegrees: 0,
+        applyNoPrint: true,
+        signerIdentity: "Sandra Vault Operator",
+        saveAsSse: false,
+        lockHeaderSdr: false,
+      },
+    };
+
+    try {
+      const info = await invoke<PdfInspection>("keys_explorer_pdf_inspect", {
+        path: item.path,
+      });
+      this.pdfModal.info = info;
+      this.pdfModal.form.title = info.title || "";
+      this.pdfModal.form.author = info.author || "";
+      this.pdfModal.form.subject = info.subject || "";
+      this.pdfModal.form.keywords = info.keywords || "";
+      this.pdfModal.form.applyNoPrint = true;
+    } catch (e) {
+      this.pdfModal.error = "No se pudo inspeccionar el PDF: " + this.errMsg(e);
+    } finally {
+      this.pdfModal.loading = false;
+    }
+  }
+
+  closePdfModal(): void {
+    this.pdfModal.show = false;
+    this.pdfModal.info = null;
+    this.pdfModal.error = "";
+  }
+
+  async submitPdfEdit(): Promise<void> {
+    if (this.pdfModal.saving || !this.pdfModal.srcPath) return;
+    this.pdfModal.error = "";
+    const outPath = this.pdfModal.outPath.trim() || this.pdfModal.srcPath;
+
+    const deletePages = this.pdfModal.form.deletePagesRaw
+      .split(",")
+      .map((s) => parseInt(s.trim(), 10))
+      .filter((n) => !isNaN(n) && n >= 1);
+
+    this.pdfModal.saving = true;
+    try {
+      const res = await invoke<PdfInspection>("keys_explorer_pdf_edit", {
+        srcPath: this.pdfModal.srcPath,
+        outPath,
+        options: {
+          title: this.pdfModal.form.title,
+          author: this.pdfModal.form.author,
+          subject: this.pdfModal.form.subject,
+          keywords: this.pdfModal.form.keywords,
+          delete_pages: deletePages,
+          rotate_degrees:
+            Number(this.pdfModal.form.rotateDegrees) !== 0
+              ? Number(this.pdfModal.form.rotateDegrees)
+              : null,
+          rotate_pages: [],
+          watermark_text: this.pdfModal.form.watermarkText,
+          apply_no_print_governance: this.pdfModal.form.applyNoPrint,
+          signer_identity: this.pdfModal.form.signerIdentity,
+          save_as_sse_header: this.pdfModal.form.saveAsSse,
+          lock_header_sdr: this.pdfModal.form.lockHeaderSdr,
+        },
+      });
+      this.pdfModal.info = res;
+      this.showToast(
+        `PDF editado y certificado (${res.page_count} págs)`,
+        "success",
+      );
+      this.closePdfModal();
+      await this.scanExplorer();
+    } catch (e) {
+      this.pdfModal.error = "Error editando PDF: " + this.errMsg(e);
+    } finally {
+      this.pdfModal.saving = false;
+    }
+  }
+
+  // ---------- Estudio Esteganográfico (Imágenes y PDF) ----------
+
+  async openStegoStudio(item: ScannedExplorerEntry): Promise<void> {
+    const isPdf = item.kind === "pdf";
+    const baseWithoutExt = item.path.replace(/\.[^.\\/]+$/, "");
+    const outSuggested = isPdf
+      ? `${baseWithoutExt}_stego.pdf`
+      : `${baseWithoutExt}_stego.png`;
+
+    this.stegoModal = {
+      show: true,
+      loading: true,
+      embedding: false,
+      extracting: false,
+      error: "",
+      carrierPath: item.path,
+      outPath: outSuggested,
+      author: "sandra_vault",
+      secretMessage: "",
+      capacity: null,
+      extracted: null,
+      lastEmbedResult: null,
+    };
+
+    try {
+      const [cap, ext] = await Promise.all([
+        invoke<StegoCapacity>("keys_explorer_stego_capacity", {
+          path: item.path,
+        }),
+        invoke<StegoExtractReport>("keys_explorer_stego_extract", {
+          path: item.path,
+        }),
+      ]);
+      this.stegoModal.capacity = cap;
+      this.stegoModal.extracted = ext;
+    } catch (e) {
+      this.stegoModal.error =
+        "Error analizando portador esteganográfico: " + this.errMsg(e);
+    } finally {
+      this.stegoModal.loading = false;
+    }
+  }
+
+  closeStegoModal(): void {
+    this.stegoModal.show = false;
+    this.stegoModal.capacity = null;
+    this.stegoModal.extracted = null;
+    this.stegoModal.lastEmbedResult = null;
+    this.stegoModal.secretMessage = "";
+    this.stegoModal.error = "";
+  }
+
+  async runStegoEmbed(): Promise<void> {
+    if (this.stegoModal.embedding) return;
+    this.stegoModal.error = "";
+    if (!this.stegoModal.secretMessage.trim()) {
+      this.stegoModal.error = "Ingrese el mensaje o sello secreto a ocultar.";
+      return;
+    }
+    if (!this.stegoModal.outPath.trim()) {
+      this.stegoModal.error = "Defina la ruta del archivo de salida.";
+      return;
+    }
+
+    this.stegoModal.embedding = true;
+    try {
+      const rep = await invoke<{
+        output_path: string;
+        signature: string;
+        psnr_db: number | null;
+        embedded_bytes: number;
+      }>("keys_explorer_stego_embed", {
+        carrierPath: this.stegoModal.carrierPath,
+        outPath: this.stegoModal.outPath.trim(),
+        author: this.stegoModal.author.trim() || "sandra_vault",
+        secretMessage: this.stegoModal.secretMessage.trim(),
+      });
+      this.stegoModal.lastEmbedResult = rep;
+      this.showToast(
+        `Esteganografía certificada (${rep.signature.slice(0, 18)}…)`,
+        "success",
+      );
+      await this.scanExplorer();
+    } catch (e) {
+      this.stegoModal.error = "Fallo al incrustar: " + this.errMsg(e);
+    } finally {
+      this.stegoModal.embedding = false;
+    }
+  }
+
+  async verifyStegoNow(): Promise<void> {
+    if (this.stegoModal.extracting || !this.stegoModal.carrierPath) return;
+    this.stegoModal.extracting = true;
+    this.stegoModal.error = "";
+    try {
+      this.stegoModal.extracted = await invoke<StegoExtractReport>(
+        "keys_explorer_stego_extract",
+        { path: this.stegoModal.carrierPath },
+      );
+    } catch (e) {
+      this.stegoModal.error = "Fallo verificando sello: " + this.errMsg(e);
+    } finally {
+      this.stegoModal.extracting = false;
+    }
+  }
+
+  // ---------- Auditoría ----------
+
+  async loadAuditLogs(): Promise<void> {
+    if (!this.unlocked) return;
+    this.auditLoading = true;
+    try {
+      this.auditLogs =
+        (await invoke<AuditRecord[]>("keys_explorer_audit_list", {
+          limit: 120,
+        })) || [];
+    } catch (e) {
+      this.showToast("Error cargando bitácora: " + this.errMsg(e), "error");
+    } finally {
+      this.auditLoading = false;
+    }
+  }
+
+  // ---------- Helpers visuales del Explorador ----------
+
+  explorerKindIcon(item: ScannedExplorerEntry): string {
+    if (item.is_dir) return "fas fa-folder";
+    switch (item.kind) {
+      case "pdf":
+        return "fas fa-file-pdf";
+      case "zip":
+        return "fas fa-file-zipper";
+      case "image":
+        return "fas fa-file-image";
+      case "sdr":
+        return item.extension === "sdrpack"
+          ? "fas fa-box-archive"
+          : "fas fa-file-shield";
+      case "text":
+        return "fas fa-file-lines";
+      default:
+        return "fas fa-file";
+    }
+  }
+
+  headerStateLabel(state: HeaderProtectionState): string {
+    switch (state) {
+      case "LockedSdr":
+        return "Cabecera %SDRLCK1";
+      case "LockedSsePdf":
+        return "Cabecera %SSE";
+      case "EncryptedContainerSdr":
+        return "Cifrado %SDR v2";
+      default:
+        return "Estándar";
+    }
+  }
+
+  headerStateClass(state: HeaderProtectionState): string {
+    switch (state) {
+      case "LockedSdr":
+        return "hdr-locked";
+      case "LockedSsePdf":
+        return "hdr-sse";
+      case "EncryptedContainerSdr":
+        return "hdr-sdr";
+      default:
+        return "hdr-plain";
+    }
+  }
+
+  trackByExplorerPath(_idx: number, item: ScannedExplorerEntry): string {
+    return item.path;
+  }
+
+  /** Determina si un elemento del explorador está cifrado y habilitado para despacho por correo a Seguridad */
+  isExplorerItemEncrypted(item: ScannedExplorerEntry): boolean {
+    if (item.is_dir) return false;
+    return (
+      item.header_state === "EncryptedContainerSdr" ||
+      item.header_state === "LockedSdr" ||
+      item.header_state === "LockedSsePdf"
+    );
+  }
+
+  private escapeHtml(raw: string | null | undefined): string {
+    const str = String(raw ?? "");
+    return str
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  /**
+   * Genera el manifiesto forense certificado en Rust, adjunta el contenedor cifrado
+   * y redacta el cuerpo de auditoría + advertencia militar en el Buzón del Área de Seguridad.
+   */
+  async sendEncryptedToSecurityMail(
+    target: string,
+    fromVaultDb: boolean = false,
+  ): Promise<void> {
+    if (this.dispatchingMail || this.explorerBusy) return;
+    this.dispatchingMail = true;
+
+    try {
+      const mf = await invoke<ForensicDispatchManifest>(
+        "keys_explorer_forensic_manifest",
+        {
+          target,
+          fromVaultDb,
+        },
+      );
+
+      const extUpper =
+        (mf.attachment_name.split(".").pop() || "SDR").toUpperCase();
+      const formattedEncSize = this.formatSize(mf.encrypted_bytes);
+      const formattedOrigSize = this.formatSize(mf.original_bytes);
+      const formattedDate = this.formatDate(mf.generated_at_utc);
+
+      const bodyHtml = `
+<div style="font-family: 'Inter', 'Segoe UI', Arial, sans-serif; color: #0f172a; line-height: 1.6; max-width: 860px; margin: 0 auto;">
+  <div style="background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); color: #f8fafc; padding: 18px 22px; border-radius: 12px 12px 0 0; border-bottom: 3px solid #10b981;">
+    <div style="font-size: 10px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: #34d399; margin-bottom: 4px;">
+      CLASIFICACIÓN: CONFIDENCIAL // CUSTODIA CRIPTOGRÁFICA DE GRADO MILITAR
+    </div>
+    <div style="font-size: 16px; font-weight: 800; letter-spacing: -0.2px;">
+      DESPACHO AUDITADO DE ACTIVO CIFRADO · ${this.escapeHtml(mf.audit_id)}
+    </div>
+    <div style="font-size: 11px; color: #94a3b8; margin-top: 4px; font-family: 'Fira Code', Consolas, monospace;">
+      Emisión UTC: ${this.escapeHtml(mf.generated_at_utc)} (${this.escapeHtml(formattedDate)})
+    </div>
+  </div>
+
+  <div style="background: #ffffff; border: 1px solid #cbd5e1; border-top: none; padding: 20px 22px;">
+    <h4 style="margin: 0 0 8px; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; color: #065f46; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px;">
+      1. Descripción de Auditoría del Documento
+    </h4>
+    <p style="margin: 0 0 14px; font-size: 13px; color: #334155;">
+      Por medio del presente despacho certificado se remite al <strong>Área de Seguridad</strong> el contenedor criptográfico
+      <strong>${this.escapeHtml(mf.attachment_name)}</strong>, generado y validado bajo custodia Zero-Knowledge en la
+      <strong>Bóveda de Claves Sandra (sandra_crypt_passwd)</strong>. El activo encapsulado
+      (<em>${this.escapeHtml(mf.original_name)}</em>) se transmite <strong>íntegramente cifrado</strong> extremo a extremo,
+      sin exposición de contenido en texto plano durante su almacenamiento ni transferencia.
+    </p>
+
+    <h4 style="margin: 16px 0 10px; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; color: #065f46; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px;">
+      2. Resumen Forense Detallado del Activo
+    </h4>
+    <table style="width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 18px; border: 1px solid #e2e8f0;">
+      <tbody>
+        <tr style="background: #f8fafc;">
+          <td style="padding: 8px 12px; font-weight: 700; color: #475569; width: 34%; border-bottom: 1px solid #e2e8f0;">ID de Auditoría Forense</td>
+          <td style="padding: 8px 12px; font-family: 'Fira Code', monospace; font-weight: 700; color: #0f172a; border-bottom: 1px solid #e2e8f0;">${this.escapeHtml(mf.audit_id)}</td>
+        </tr>
+        <tr>
+          <td style="padding: 8px 12px; font-weight: 700; color: #475569; border-bottom: 1px solid #e2e8f0;">Contenedor Adjunto</td>
+          <td style="padding: 8px 12px; font-family: 'Fira Code', monospace; color: #0f172a; border-bottom: 1px solid #e2e8f0;">${this.escapeHtml(mf.attachment_name)} (${this.escapeHtml(formattedEncSize)})</td>
+        </tr>
+        <tr style="background: #f8fafc;">
+          <td style="padding: 8px 12px; font-weight: 700; color: #475569; border-bottom: 1px solid #e2e8f0;">Documento / Activo Origen</td>
+          <td style="padding: 8px 12px; color: #0f172a; border-bottom: 1px solid #e2e8f0;">${this.escapeHtml(mf.original_name)} · Volumen original: ${this.escapeHtml(formattedOrigSize)} · Compresión Zstd: ${mf.compressed_zstd ? "ACTIVA" : "N/A"}</td>
+        </tr>
+        <tr>
+          <td style="padding: 8px 12px; font-weight: 700; color: #475569; border-bottom: 1px solid #e2e8f0;">Esquema de Protección</td>
+          <td style="padding: 8px 12px; color: #0f172a; border-bottom: 1px solid #e2e8f0;">${this.escapeHtml(mf.protection_scheme)}</td>
+        </tr>
+        <tr style="background: #f8fafc;">
+          <td style="padding: 8px 12px; font-weight: 700; color: #475569; border-bottom: 1px solid #e2e8f0;">Suite Criptográfica</td>
+          <td style="padding: 8px 12px; font-family: 'Fira Code', monospace; color: #065f46; font-weight: 700; border-bottom: 1px solid #e2e8f0;">${this.escapeHtml(mf.cipher_suite)}</td>
+        </tr>
+        <tr>
+          <td style="padding: 8px 12px; font-weight: 700; color: #475569; border-bottom: 1px solid #e2e8f0;">UUID de Contenedor</td>
+          <td style="padding: 8px 12px; font-family: 'Fira Code', monospace; color: #334155; border-bottom: 1px solid #e2e8f0;">${this.escapeHtml(mf.file_uuid)}</td>
+        </tr>
+        <tr style="background: #f8fafc;">
+          <td style="padding: 8px 12px; font-weight: 700; color: #475569; border-bottom: 1px solid #e2e8f0;">Firma Única de Autenticidad</td>
+          <td style="padding: 8px 12px; font-family: 'Fira Code', monospace; color: #047857; font-weight: 700; border-bottom: 1px solid #e2e8f0;">${this.escapeHtml(mf.signature)} [HMAC VERIFICADA]</td>
+        </tr>
+        <tr>
+          <td style="padding: 8px 12px; font-weight: 700; color: #475569; border-bottom: 1px solid #e2e8f0;">Raíz de Integridad Merkle</td>
+          <td style="padding: 8px 12px; font-family: 'Fira Code', monospace; font-size: 11px; word-break: break-all; color: #334155; border-bottom: 1px solid #e2e8f0;">${this.escapeHtml(mf.merkle_root)} (${mf.total_chunks} bloque/s AEAD)</td>
+        </tr>
+        <tr style="background: #f8fafc;">
+          <td style="padding: 8px 12px; font-weight: 700; color: #475569; border-bottom: 1px solid #e2e8f0;">Hash SHA-256 (Binario Cifrado)</td>
+          <td style="padding: 8px 12px; font-family: 'Fira Code', monospace; font-size: 11px; word-break: break-all; color: #0f172a; border-bottom: 1px solid #e2e8f0;">${this.escapeHtml(mf.sha256_ciphertext)}</td>
+        </tr>
+        <tr>
+          <td style="padding: 8px 12px; font-weight: 700; color: #475569;">Nodo Emisor / Huella MAC</td>
+          <td style="padding: 8px 12px; font-family: 'Fira Code', monospace; color: #334155;">${this.escapeHtml(mf.node_os)} · MAC ${this.escapeHtml(mf.node_mac)}</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div style="background: #fef2f2; border: 1.5px solid #ef4444; border-left: 6px solid #b91c1c; border-radius: 10px; padding: 14px 16px; color: #7f1d1d;">
+      <div style="font-size: 11px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.08em; color: #991b1b; margin-bottom: 6px;">
+        ⚠ ADVERTENCIA DE SEGURIDAD DE GRADO MILITAR · PROTOCOLO DE CUSTODIA Y NO REPUDIO
+      </div>
+      <ul style="margin: 0; padding-left: 18px; font-size: 12px; line-height: 1.55;">
+        <li style="margin-bottom: 6px;">
+          <strong>Separación Estricta de Canales (Out-of-Band Key Policy):</strong> Queda terminantemente prohibido incluir, responder o adjuntar en este hilo de correo la contraseña maestra, la frase de recuperación de 12 palabras o la sub-llave de firma (<code>sdr_signing.key</code>).
+        </li>
+        <li style="margin-bottom: 6px;">
+          <strong>Implicaciones de Compartir la Clave Criptográfica:</strong> La divulgación de la clave maestra o sub-llave derivada compromete de forma irreversible la confidencialidad presente y retroactiva de todos los activos custodiados bajo la misma bóveda, invalida las garantías criptográficas de <em>No Repudio</em> (ISO/IEC 27001 / ISO/IEC 24760-1) y asigna responsabilidad administrativa, técnica y legal directa al custodio titular.
+        </li>
+        <li>
+          <strong>Implicaciones de Compartir o Alterar el Archivo Adjunto:</strong> Este contenedor incorpora verificación pre-descifrado mediante firma única <code>sdr_sig_</code> y árbol Merkle; la alteración de un solo bit bloqueará su apertura y evidenciará manipulación. La redistribución, copia o reenvío de este archivo a terceros no autorizados constituye una vulneración de activos controlados registrada en bitácora forense.
+        </li>
+      </ul>
+    </div>
+  </div>
+</div><p><br></p>`.trim();
+
+      const draftPayload = {
+        newMessage: {
+          selectedRecipients: [],
+          recipientInput: "",
+          sid: `[AUDITORÍA ${mf.audit_id}] Custodia Cifrada · ${mf.attachment_name}`,
+          content: "",
+          attachments: [
+            {
+              id: "att-" + mf.audit_id.toLowerCase(),
+              name: mf.attachment_name,
+              path: mf.attachment_path,
+              status: "PENDING",
+              progress: 0,
+              remoteCode: null,
+              source: "VAULT",
+              type: extUpper,
+              extension: extUpper,
+              size: formattedEncSize,
+            },
+          ],
+        },
+        editorContent: bodyHtml,
+      };
+
+      localStorage.setItem(
+        "sandra_security_draft",
+        JSON.stringify(draftPayload),
+      );
+      this.securityService.notifyIncomingVaultDraft();
+      this.showToast(
+        "Adjunto cifrado y reporte forense cargados en Área de Seguridad",
+        "success",
+      );
+      this.appState.requestNavigation("security");
+    } catch (e) {
+      this.showToast(
+        "No se pudo preparar el despacho a Seguridad: " + this.errMsg(e),
+        "error",
+      );
+    } finally {
+      this.dispatchingMail = false;
+    }
   }
 
   private basename(path: string): string {

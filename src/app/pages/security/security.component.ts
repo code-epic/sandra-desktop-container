@@ -499,6 +499,14 @@ export class SecurityComponent implements OnInit, OnChanges {
     this.extractAuthorFromJwt();
     await this.loadSystemIdentity();
     this.loadContactsLocal();
+    this.loadDraft();
+
+    this.securityService.incomingVaultDraft$.subscribe(() => {
+      this.activeTab = 'mailbox';
+      this.selectedMessage = null;
+      this.replyingToMessage = null;
+      this.loadDraft();
+    });
 
     // 2. Event Listeners
     listen('mailbox-download-progress', (event: any) => {
@@ -650,11 +658,26 @@ export class SecurityComponent implements OnInit, OnChanges {
     if (draftStr) {
       try {
         const draft = JSON.parse(draftStr);
-        this.newMessage = draft.newMessage;
-        this.editorContent = draft.editorContent;
-        this.editorInitialContent = draft.editorContent; // Load initial content once to avoid binding loop jump
-        if (this.newMessage.sid || this.newMessage.content || this.editorContent || this.newMessage.attachments.length > 0) {
+        this.newMessage = draft.newMessage || {
+          selectedRecipients: [],
+          recipientInput: '',
+          sid: '',
+          content: '',
+          attachments: []
+        };
+        this.editorContent = draft.editorContent || '';
+        this.editorInitialContent = this.editorContent;
+        const plainText = this.editorContent.replace(/<[^>]*>/g, '');
+        this.editorCharCount = plainText.length;
+        if (this.newMessage.sid || this.newMessage.content || this.editorContent || (this.newMessage.attachments && this.newMessage.attachments.length > 0)) {
+          this.activeTab = 'mailbox';
+          this.selectedMessage = null;
           this.isComposing = true;
+          setTimeout(() => {
+            if (this.editorElement?.nativeElement) {
+              this.editorElement.nativeElement.innerHTML = this.editorContent;
+            }
+          }, 80);
         }
       } catch (e) {
         console.warn("Failed to load draft", e);

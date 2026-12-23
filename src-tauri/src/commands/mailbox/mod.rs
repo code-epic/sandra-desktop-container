@@ -49,44 +49,25 @@ pub async fn mailbox_download_attachment(
         .build()
         .map_err(|e| format!("Client builder error: {}", e))?;
 
-    // Usar la lógica de headers de api.rs (get_auth_headers es privado, así que replicamos lo esencial)
-    let secret = if hash.len() >= 32 {
-        &hash[0..32]
-    } else {
-        &hash
-    };
-
-    // Auth Headers
-    let stats = crate::commands::monitor::collect_system_stats();
-    let context_val = serde_json::json!({
-        "os_info": stats.os_info,
-        "mac_address": stats.mac_address,
-        "network": stats.local_ip
-    });
-    let context_str = serde_json::to_string(&context_val).unwrap_or_default();
-    use base64::{engine::general_purpose, Engine as _};
-    let encoded_b64 = general_purpose::STANDARD.encode(context_str);
-    let encoded_device_context = crate::sha256::Sha256Service::encrypt_device_context(
-        &serde_json::Value::String(encoded_b64),
-        secret,
-    )
-    .map_err(|e| format!("Crypto error: {}", e))?;
-
-    let timestamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis()
-        .to_string();
+    // Cabeceras obligatorias Sandra v1/api/*
+    let resolved_hash = crate::commands::api::resolve_connection_hash(&state, &ip, port, &hash);
+    let (encoded_device_context, timestamp, secret) =
+        crate::commands::api::compute_sandra_security_triplet(&resolved_hash)?;
 
     let mut headers = reqwest::header::HeaderMap::new();
-    headers.insert("X-Device-Context", encoded_device_context.parse().unwrap());
-    headers.insert("X-Timestamp", timestamp.parse().unwrap());
-    headers.insert("Web-API-key", secret.parse().unwrap());
-    if let Some(token) = temp_auth_token {
-        headers.insert(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {}", token).parse().unwrap(),
-        );
+    if let Ok(hv) = encoded_device_context.parse() {
+        headers.insert("X-Device-Context", hv);
+    }
+    if let Ok(hv) = timestamp.parse() {
+        headers.insert("X-Timestamp", hv);
+    }
+    if let Ok(hv) = secret.parse() {
+        headers.insert("Web-API-key", hv);
+    }
+    if let Some(token) = temp_auth_token.filter(|t| !t.trim().is_empty()) {
+        if let Ok(hv) = format!("Bearer {}", token.trim()).parse() {
+            headers.insert(reqwest::header::AUTHORIZATION, hv);
+        }
     }
 
     let res = client

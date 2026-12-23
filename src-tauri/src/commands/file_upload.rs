@@ -35,47 +35,10 @@ pub async fn process_and_upload(
     let file_bytes = zstd::encode_all(&file_bytes[..], 3)
         .map_err(|e| format!("Error comprimiendo (zstd): {}", e))?;
 
-    // 4. Preparar Cabeceras de Seguridad (Igual que api_post_request)
-    if let Ok(conn) = state.0.lock() {
-        if let Ok(db_hash) = conn.query_row(
-            "SELECT hash FROM connections WHERE ip_address = ?1 AND port = ?2 ORDER BY id DESC LIMIT 1",
-            rusqlite::params![ip, port],
-            |row| row.get::<_, Option<String>>(0)
-        ) {
-            if let Some(h) = db_hash {
-                if !h.is_empty() {
-                    hash = h;
-                }
-            }
-        }
-    }
-
-    let secret = if hash.len() >= 32 {
-        &hash[0..32]
-    } else {
-        &hash
-    };
-
-    let context_val = serde_json::json!({
-        "os_info": stats.os_info,
-        "mac_address": stats.mac_address,
-        "network": stats.local_ip
-    });
-    let context_str = serde_json::to_string(&context_val).unwrap_or_default();
-    use base64::{engine::general_purpose, Engine as _};
-    let encoded_b64 = general_purpose::STANDARD.encode(context_str);
-
-    let encoded_device_context = crate::sha256::Sha256Service::encrypt_device_context(
-        &serde_json::Value::String(encoded_b64),
-        secret,
-    )
-    .map_err(|e| format!("Crypto error: {}", e))?;
-
-    let timestamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis()
-        .to_string();
+    // 4. Preparar Cabeceras de Seguridad (X-Device-Context, X-Timestamp, Web-API-key)
+    hash = crate::commands::api::resolve_connection_hash(&state, &ip, port, &hash);
+    let (encoded_device_context, timestamp, secret) =
+        crate::commands::api::compute_sandra_security_triplet(&hash)?;
 
     let mut headers = reqwest::header::HeaderMap::new();
     if let Ok(hv) = encoded_device_context.parse() {
@@ -88,8 +51,8 @@ pub async fn process_and_upload(
         headers.insert("Web-API-key", hv);
     }
 
-    if let Some(token) = temp_auth_token {
-        if let Ok(hv) = format!("Bearer {}", token).parse() {
+    if let Some(token) = temp_auth_token.filter(|t| !t.trim().is_empty()) {
+        if let Ok(hv) = format!("Bearer {}", token.trim()).parse() {
             headers.insert(reqwest::header::AUTHORIZATION, hv);
         }
     }
@@ -196,7 +159,24 @@ pub fn apply_alquimia_seal_bytes(
     user_name: &str,
     mac: &str,
 ) -> Result<Vec<u8>, String> {
-    if file_path.to_lowercase().ends_with(".pdf") {
+    let lower = file_path.to_lowercase();
+    // Preservar intactos los contenedores binarios ya cifrados/firmados por sandra_crypt_passwd
+    // (%SDR v2 y %SDRLCK1 tienen trailers criptográficos de longitud fija al final del archivo).
+    if file_bytes.starts_with(b"%SDR\x02")
+        || file_bytes.starts_with(b"%SDRLCK1")
+        || file_bytes.starts_with(b"%SSE")
+        || lower.ends_with(".sdr")
+        || lower.ends_with(".sdrpack")
+        || lower.ends_with(".zip")
+        || lower.ends_with(".png")
+        || lower.ends_with(".jpg")
+        || lower.ends_with(".jpeg")
+        || lower.ends_with(".webp")
+    {
+        return Ok(file_bytes);
+    }
+
+    if lower.ends_with(".pdf") {
         if let Ok(mut doc) = lopdf::Document::load_mem(&file_bytes) {
             if let Ok(info_id) = doc.trailer.get(b"Info") {
                 if let Ok(info_dict) = doc

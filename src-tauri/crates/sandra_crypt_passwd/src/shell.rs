@@ -39,6 +39,18 @@ const SHELL_COMMANDS: &[&str] = &[
     "list",
     "ls",
     "verify",
+    "scan",
+    "protect",
+    "unprotect",
+    "verify-file",
+    "header",
+    "zip-ls",
+    "zip-cat",
+    "pdf-info",
+    "pdf-edit",
+    "stego-embed",
+    "stego-verify",
+    "audit",
     "man",
     "help",
     "exit",
@@ -290,6 +302,256 @@ pub fn run(db: &Path) -> Result<()> {
                     (Err(e), _) | (_, Err(e)) => println!("  {RED}[ERROR]{RESET} {e}"),
                 }
             }
+            "scan" => {
+                let root = parts.get(1).copied().unwrap_or(".");
+                let selectors = if parts.len() > 2 {
+                    Some(parts[2..].join(" "))
+                } else {
+                    None
+                };
+                let sk = SigningKey::derive(&dek);
+                let q = crate::selector::ScanQuery {
+                    root_path: root.to_string(),
+                    pattern: None,
+                    selectors,
+                    max_depth: 2,
+                    include_dirs: true,
+                    include_hidden: false,
+                    limit: 200,
+                };
+                match crate::selector::scan_directory(&q, Some(&dek), Some(&sk)) {
+                    Ok((dir, items)) => {
+                        println!("  {CYAN}Explorador:{RESET} {} ({} items)", dir.display(), items.len());
+                        for it in items {
+                            println!(
+                                "    {BOLD}{:<28}{RESET} {:<8} {:>10} B  {YELLOW}{:?}{RESET}",
+                                it.rel_path, it.kind, it.size_bytes, it.header_state
+                            );
+                        }
+                    }
+                    Err(e) => println!("  {RED}[ERROR]{RESET} {e}"),
+                }
+            }
+            "protect" => {
+                if parts.len() < 2 {
+                    println!("  {YELLOW}Uso:{RESET} protect <archivo_o_carpeta> [salida]");
+                    continue;
+                }
+                let src = Path::new(parts[1]);
+                let sk = SigningKey::derive(&dek);
+                if src.is_dir() {
+                    let dst = parts
+                        .get(2)
+                        .map(std::path::PathBuf::from)
+                        .unwrap_or_else(|| std::path::PathBuf::from(format!("{}.sdrpack", parts[1])));
+                    match crate::archive::protect_folder_to_sdrpack(src, &dst, &dek, &sk, None, |_, _| {}) {
+                        Ok(r) => {
+                            let _ = vault.record_audit("PROTECT_FOLDER", &r.output_path, Some(&r.signature), None);
+                            println!("  {GREEN}[OK]{RESET} Carpeta cifrada: {BOLD}{}{RESET} | Firma: {CYAN}{}{RESET}", r.output_path, r.signature);
+                        }
+                        Err(e) => println!("  {RED}[ERROR]{RESET} {e}"),
+                    }
+                } else {
+                    let dst = parts
+                        .get(2)
+                        .map(std::path::PathBuf::from)
+                        .unwrap_or_else(|| std::path::PathBuf::from(format!("{}.sdr", parts[1])));
+                    match crate::crypto::stream::encrypt_file_streaming(src, &dst, &dek, &sk, true, None, |_, _| {}) {
+                        Ok(r) => {
+                            let _ = vault.record_audit("PROTECT_FILE", &r.output_path, Some(&r.signature), None);
+                            println!("  {GREEN}[OK]{RESET} Archivo cifrado: {BOLD}{}{RESET} | Firma: {CYAN}{}{RESET}", r.output_path, r.signature);
+                        }
+                        Err(e) => println!("  {RED}[ERROR]{RESET} {e}"),
+                    }
+                }
+            }
+            "unprotect" => {
+                if parts.len() < 2 {
+                    println!("  {YELLOW}Uso:{RESET} unprotect <ruta.sdr|.sdrpack> [salida]");
+                    continue;
+                }
+                let src = Path::new(parts[1]);
+                let out_opt = parts.get(2).map(Path::new);
+                let sk = SigningKey::derive(&dek);
+                match crate::crypto::stream::verify_container(src, &sk, Some(&dek)) {
+                    Ok(ver) if ver.signature_valid => {
+                        if ver.is_folder {
+                            let dest = out_opt
+                                .map(std::path::PathBuf::from)
+                                .unwrap_or_else(|| std::path::PathBuf::from("restaurado_sdrpack"));
+                            match crate::archive::unprotect_sdrpack_to_folder(src, &dest, &dek, &sk, |_, _| {}) {
+                                Ok((p, n, sig)) => println!("  {GREEN}[OK]{RESET} Carpeta restaurada en {} ({n} archivos) | {sig}", p.display()),
+                                Err(e) => println!("  {RED}[ERROR]{RESET} {e}"),
+                            }
+                        } else {
+                            match crate::crypto::stream::decrypt_container_to_file(src, out_opt, &dek, &sk, |_, _| {}) {
+                                Ok((p, m, v)) => println!("  {GREEN}[OK]{RESET} Restaurado en {} ({} B) | {}", p.display(), m.original_size, v.signature),
+                                Err(e) => println!("  {RED}[ERROR]{RESET} {e}"),
+                            }
+                        }
+                    }
+                    Ok(_) => println!("  {RED}[FIRMA INVÁLIDA]{RESET} El contenedor fue alterado o pertenece a otra bóveda."),
+                    Err(e) => println!("  {RED}[ERROR]{RESET} {e}"),
+                }
+            }
+            "verify-file" => {
+                if parts.len() != 2 {
+                    println!("  {YELLOW}Uso:{RESET} verify-file <ruta.sdr|.sdrpack>");
+                    continue;
+                }
+                let sk = SigningKey::derive(&dek);
+                match crate::crypto::stream::verify_container(Path::new(parts[1]), &sk, Some(&dek)) {
+                    Ok(v) if v.signature_valid => println!(
+                        "  {GREEN}[VÁLIDO]{RESET} Firma única: {BOLD}{}{RESET} | Bloques: {} | Original: {} B",
+                        v.signature, v.total_chunks, v.original_bytes
+                    ),
+                    Ok(_) => println!("  {RED}[ALTERADO]{RESET} Firma o raíz Merkle inválida."),
+                    Err(e) => println!("  {RED}[ERROR]{RESET} {e}"),
+                }
+            }
+            "header" => {
+                if parts.len() != 3 {
+                    println!("  {YELLOW}Uso:{RESET} header <lock|unlock|inspect> <ruta>");
+                    continue;
+                }
+                let sk = SigningKey::derive(&dek);
+                let p = Path::new(parts[2]);
+                let res = match parts[1] {
+                    "lock" => crate::headers::lock_file_header(p, &dek, &sk),
+                    "unlock" => crate::headers::unlock_file_header(p, &dek, &sk),
+                    _ => crate::headers::inspect_header(p, Some(&sk)),
+                };
+                match res {
+                    Ok(ins) => println!(
+                        "  {GREEN}[OK]{RESET} {} -> {:?} (formato: {}, firma: {})",
+                        ins.path,
+                        ins.state,
+                        ins.detected_format,
+                        ins.signature.as_deref().unwrap_or("—")
+                    ),
+                    Err(e) => println!("  {RED}[ERROR]{RESET} {e}"),
+                }
+            }
+            "zip-ls" => {
+                if parts.len() < 2 {
+                    println!("  {YELLOW}Uso:{RESET} zip-ls <archivo.zip|.sdrpack> [filtro]");
+                    continue;
+                }
+                let sk = SigningKey::derive(&dek);
+                let filter = parts.get(2).map(|s| s.to_lowercase());
+                match crate::archive::list_archive(Path::new(parts[1]), Some(&dek), Some(&sk)) {
+                    Ok(list) => {
+                        println!("  {CYAN}Entradas ({}):{RESET}", list.total_entries);
+                        for e in list.entries {
+                            if let Some(ref f) = filter {
+                                if !e.path.to_lowercase().contains(f) {
+                                    continue;
+                                }
+                            }
+                            println!("    {:<42} {:>10} B [{}]", e.path, e.uncompressed_bytes, e.compression_method);
+                        }
+                    }
+                    Err(e) => println!("  {RED}[ERROR]{RESET} {e}"),
+                }
+            }
+            "zip-cat" => {
+                if parts.len() != 3 {
+                    println!("  {YELLOW}Uso:{RESET} zip-cat <archivo.zip|.sdrpack> <entrada>");
+                    continue;
+                }
+                let sk = SigningKey::derive(&dek);
+                match crate::archive::read_archive_entry_in_memory(Path::new(parts[1]), parts[2], Some(&dek), Some(&sk)) {
+                    Ok(bytes) => match std::str::from_utf8(&bytes) {
+                        Ok(txt) => crate::commands::view_file::print_bat_style(parts[2], bytes.len(), txt),
+                        Err(_) => println!("  {YELLOW}[BINARIO]{RESET} {} bytes verificados en memoria.", bytes.len()),
+                    },
+                    Err(e) => println!("  {RED}[ERROR]{RESET} {e}"),
+                }
+            }
+            "pdf-info" => {
+                if parts.len() != 2 {
+                    println!("  {YELLOW}Uso:{RESET} pdf-info <archivo.pdf>");
+                    continue;
+                }
+                let sk = SigningKey::derive(&dek);
+                match crate::pdf_engine::inspect_pdf(Path::new(parts[1]), Some(&dek), Some(&sk)) {
+                    Ok(info) => println!(
+                        "  {GREEN}[PDF v{}]{RESET} {} págs | Título: {} | No-Print: {} | Cabecera: {:?} | Sello: {}",
+                        info.version,
+                        info.page_count,
+                        info.title.as_deref().unwrap_or("—"),
+                        info.no_print_governance,
+                        info.header_state,
+                        info.sdc_seal.as_deref().unwrap_or("—")
+                    ),
+                    Err(e) => println!("  {RED}[ERROR]{RESET} {e}"),
+                }
+            }
+            "pdf-edit" => {
+                if parts.len() < 3 {
+                    println!("  {YELLOW}Uso:{RESET} pdf-edit <origen.pdf> <salida.pdf> [marca_de_agua]");
+                    continue;
+                }
+                let sk = SigningKey::derive(&dek);
+                let wm = if parts.len() > 3 {
+                    Some(parts[3..].join(" "))
+                } else {
+                    None
+                };
+                let opts = crate::pdf_engine::PdfEditOptions {
+                    watermark_text: wm,
+                    apply_no_print_governance: true,
+                    ..Default::default()
+                };
+                match crate::pdf_engine::edit_and_save_pdf(Path::new(parts[1]), Path::new(parts[2]), &opts, Some(&dek), Some(&sk)) {
+                    Ok(info) => println!("  {GREEN}[OK]{RESET} PDF certificado en {} ({} págs, No-Print activo)", info.path, info.page_count),
+                    Err(e) => println!("  {RED}[ERROR]{RESET} {e}"),
+                }
+            }
+            "stego-embed" => {
+                if parts.len() < 4 {
+                    println!("  {YELLOW}Uso:{RESET} stego-embed <portador.png|.pdf> <salida> <mensaje...>");
+                    continue;
+                }
+                let sk = SigningKey::derive(&dek);
+                let msg = parts[3..].join(" ");
+                match crate::stego::embed_stego(Path::new(parts[1]), Path::new(parts[2]), "sandra_shell", &msg, &dek, &sk) {
+                    Ok(r) => println!("  {GREEN}[OK]{RESET} Sello esteganográfico en {} | Firma: {}", r.output_path, r.signature),
+                    Err(e) => println!("  {RED}[ERROR]{RESET} {e}"),
+                }
+            }
+            "stego-verify" => {
+                if parts.len() != 2 {
+                    println!("  {YELLOW}Uso:{RESET} stego-verify <portador.png|.pdf>");
+                    continue;
+                }
+                let sk = SigningKey::derive(&dek);
+                match crate::stego::extract_stego(Path::new(parts[1]), Some(&dek), Some(&sk)) {
+                    Ok(r) if r.found && r.signature_valid => {
+                        if let Some(p) = r.payload {
+                            println!("  {GREEN}[VÁLIDO]{RESET} {} | Autor: {} | Mensaje: {}", r.signature.unwrap_or_default(), p.author, p.secret_message);
+                        }
+                    }
+                    Ok(r) if r.found => println!("  {YELLOW}[SELLO LEGACY/OTRA LLAVE]{RESET} {}", r.legacy_seal.unwrap_or_default()),
+                    Ok(_) => println!("  {DIM}Sin sello esteganográfico.{RESET}"),
+                    Err(e) => println!("  {RED}[ERROR]{RESET} {e}"),
+                }
+            }
+            "audit" => match vault.list_audit(20) {
+                Ok(rows) => {
+                    for r in rows {
+                        println!(
+                            "  {DIM}#{} {}{RESET} {CYAN}{:<18}{RESET} {} {GREEN}{}{RESET}",
+                            r.id,
+                            r.created_at,
+                            r.action,
+                            r.target,
+                            r.signature.unwrap_or_default()
+                        );
+                    }
+                }
+                Err(e) => println!("  {RED}[ERROR]{RESET} {e}"),
+            },
             _ => println!(
                 "  {YELLOW}Comando no reconocido.{RESET} Escribe '{CYAN}help{RESET}' o usa {CYAN}Tab{RESET} para autocompletar."
             ),
@@ -374,6 +636,16 @@ fn print_shell_help() {
            {GREEN}get{RESET} <login>             Descifra y muestra la clave o secreto\n    \
            {GREEN}list{RESET} | {GREEN}ls{RESET}               Lista claves y archivos guardados en columnas\n    \
            {GREEN}verify{RESET} <clave_sdr>      Valida si una clave sdr_ fue generada por esta bóveda\n\
+         \n  {CYAN}{BOLD}Explorador, Gran Volumen, PDF, ZIP y Esteganografía:{RESET}\n    \
+           {GREEN}scan{RESET} [ruta] [selectores] Explora con filtros (type:pdf,zip size:>1MB header:locked)\n    \
+           {GREEN}protect{RESET} <ruta> [salida]  Cifra archivo (.sdr) o carpeta (.sdrpack) con firma sdr_sig_\n    \
+           {GREEN}unprotect{RESET} <ruta> [sal]   Verifica sdr_sig_ y restaura archivo o carpeta\n    \
+           {GREEN}verify-file{RESET} <ruta>       Valida firma única y cadena Merkle sin descifrar\n    \
+           {GREEN}header{RESET} <lock|unlock|inspect> <ruta>  Protección O(1) de cabeceras mágicas\n    \
+           {GREEN}zip-ls{RESET} / {GREEN}zip-cat{RESET} <zip>   Lista o lee entradas de .zip/.sdrpack en memoria\n    \
+           {GREEN}pdf-info{RESET} / {GREEN}pdf-edit{RESET}      Inspecciona o edita PDF (marca de agua + No-Print)\n    \
+           {GREEN}stego-embed{RESET} / {GREEN}stego-verify{RESET} Esteganografía cifrada LSB en PNG y PDF\n    \
+           {GREEN}audit{RESET}                    Muestra bitácora certificada de operaciones\n\
          \n  {CYAN}{BOLD}Sesión y ayuda:{RESET}\n    \
            {GREEN}man{RESET}                     Muestra el manual de referencia completo\n    \
            {GREEN}help{RESET} | {GREEN}?{RESET}                Muestra esta guía rápida\n    \

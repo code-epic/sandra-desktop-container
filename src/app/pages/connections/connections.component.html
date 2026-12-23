@@ -196,7 +196,7 @@
                     </div>
                 </div>
 
-                <div style="height: 20px;"></div> <!-- Espaciado extra al final del scroll -->
+                <div class="editor-scroll-spacer"></div>
 
                 <!-- Helper text -->
                 <p class="form-status-msg" *ngIf="!isHostAvailable && form.ip_address.length > 3">
@@ -231,6 +231,60 @@
   
 </div>
 
+
+  <!-- Challenge Gate Modal (Validación Captcha de Conexión Sandra Server) -->
+  <div class="conn-modal-overlay" *ngIf="showChallengeGateModal" (click)="closeChallengeGateModal()">
+    <div class="conn-modal-card" (click)="$event.stopPropagation()">
+      <div class="conn-avatar-badge"
+        [class.tone-info]="!verifiedConnectionChallenge"
+        [class.tone-success]="!!verifiedConnectionChallenge">
+        <span class="conn-avatar-ring"></span>
+        <i class="fas"
+          [class.fa-shield-halved]="!verifiedConnectionChallenge"
+          [class.fa-circle-check]="!!verifiedConnectionChallenge"></i>
+      </div>
+      <div class="conn-modal-body">
+        <h3 class="conn-modal-title">Validación de Enlace Seguro</h3>
+        <p class="conn-modal-subtitle">
+          Verifique la autenticidad del canal antes de conectar con <strong>{{ form.name }}</strong>.
+        </p>
+
+        <div class="conn-details-box conn-challenge-details">
+          <div class="conn-detail-row">
+            <span class="conn-detail-label"><i class="fas fa-server"></i> Destino</span>
+            <code class="conn-detail-code">{{ form.ip_address }}:{{ form.port }}</code>
+          </div>
+          <div class="conn-detail-row">
+            <span class="conn-detail-label"><i class="fas fa-fingerprint"></i> Cabeceras</span>
+            <code class="conn-detail-code">X-Device-Context · Web-API-key</code>
+          </div>
+        </div>
+
+        <div class="conn-challenge-widget-wrap">
+          <app-challenge-box
+            [ip]="form.ip_address"
+            [port]="form.port"
+            [hash]="form.hash || ''"
+            [verifyRemotely]="true"
+            label="Validar canal con Sandra Server"
+            (challengeVerified)="onConnectionChallengeVerified($event)"
+            (challengeCleared)="onConnectionChallengeCleared()">
+          </app-challenge-box>
+        </div>
+
+        <div class="conn-modal-actions">
+          <button type="button" class="btn-conn-primary"
+            [disabled]="!verifiedConnectionChallenge || isExecutingConnect"
+            (click)="proceedVerifiedConnect()">
+            <i class="fas fa-plug"></i> Establecer Enlace
+          </button>
+          <button type="button" class="btn-conn-neutral" (click)="closeChallengeGateModal()">
+            Cancelar
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <!-- Connection Progress Modal (Estilo Guardar Registros Animado) -->
   <div class="conn-modal-overlay" *ngIf="showModal">

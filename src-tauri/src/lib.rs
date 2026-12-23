@@ -126,6 +126,9 @@ pub fn run() {
             commands::api::api_get_request,
             commands::api::api_get_binary_request,
             commands::api::api_post_stream_request,
+            commands::api::get_sandra_api_headers,
+            commands::api::sdc_captcha_challenge,
+            commands::api::sdc_captcha_verify,
             commands::file_upload::process_and_upload,
             commands::connections::update_connection_auth,
             commands::connections::connect_to_server,
@@ -209,7 +212,22 @@ pub fn run() {
             commands::keys::keys_export_vault,
             commands::keys::keys_export_signing_key,
             commands::keys::keys_import_vault,
-            commands::keys::keys_recover
+            commands::keys::keys_recover,
+            commands::keys::keys_explorer_roots,
+            commands::keys::keys_explorer_scan,
+            commands::keys::keys_explorer_protect,
+            commands::keys::keys_explorer_batch_protect,
+            commands::keys::keys_explorer_unprotect,
+            commands::keys::keys_explorer_header,
+            commands::keys::keys_explorer_preview_local,
+            commands::keys::keys_explorer_archive_list,
+            commands::keys::keys_explorer_pdf_inspect,
+            commands::keys::keys_explorer_pdf_edit,
+            commands::keys::keys_explorer_stego_capacity,
+            commands::keys::keys_explorer_stego_embed,
+            commands::keys::keys_explorer_stego_extract,
+            commands::keys::keys_explorer_audit_list,
+            commands::keys::keys_explorer_forensic_manifest
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

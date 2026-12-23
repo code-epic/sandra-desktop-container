@@ -55,3 +55,26 @@ export interface ISandraJwtPayload {
     exp: number;
     iss: string;
 }
+
+export type SandraLoginEndpointMode = 'loginPC' | 'loginV2' | 'login';
+
+/**
+ * Atributos criptográficos del reto Captcha de Sandra Server
+ * (`GET v1/api/captcha/challenge` y `POST v1/api/captcha/verify`).
+ */
+export interface ISandraChallengeModel {
+    sol: number;
+    sig: string;
+    signature: string;
+    salt: string;
+    challenge: string;
+}
+
+/**
+ * Modelo canónico de autenticación para `login`, `loginV2` y `loginPC`
+ * en `v1/api/wusuario/*`.
+ */
+export interface ISandraLoginRequest extends ISandraChallengeModel {
+    nombre: string;
+    clave: string;
+}

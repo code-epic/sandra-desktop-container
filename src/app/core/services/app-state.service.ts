@@ -94,6 +94,11 @@ export class AppStateService {
 
   // Eventos
   public onConfigToggle = new EventEmitter<void>();
+  public onNavigationRequest = new EventEmitter<string>();
+
+  requestNavigation(tabId: string) {
+    this.onNavigationRequest.emit(tabId);
+  }
 
   setGlobalLoading(isLoading: boolean, message: string = 'Procesando...') {
     this.globalLoadingSubject.next({ isLoading, message });

@@ -45,86 +45,64 @@ export interface FaceScanResult {
   box?: { x: number; y: number; width: number; height: number };
 }
 
-// Precomputed 256-entry table mapping 8-bit LBP values to 59 uniform pattern bins
-const LBP_UNIFORM_TABLE: number[] = (() => {
-  const table = new Array(256).fill(58); // 58 is the non-uniform bin
-  let uniformBin = 0;
-  for (let val = 0; val < 256; val++) {
-    let transitions = 0;
-    for (let i = 0; i < 8; i++) {
-      const bitCurrent = (val >> i) & 1;
-      const bitNext = (val >> ((i + 1) % 8)) & 1;
-      if (bitCurrent !== bitNext) transitions++;
-    }
-    if (transitions <= 2) {
-      table[val] = uniformBin++;
-    }
-  }
-  return table;
-})();
-
 @Injectable({
   providedIn: 'root'
 })
 export class BiometricsService {
   private activeStream: MediaStream | null = null;
-  private modelsLoaded = false;
-  private modelsWarmedUp = false;
-  private modelLoadPromise: Promise<void> | null = null;
+  private trackingModelsLoaded = false;
+  private recognitionModelLoaded = false;
+  private trackingLoadPromise: Promise<void> | null = null;
+  private recognitionLoadPromise: Promise<void> | null = null;
+  private activeModelBasePath: string = '/assets/models';
 
-  // Opciones rápidas para rastreo en tiempo real (solo landmarks)
+  // Opciones ultraligeras para rastreo y prueba de vida en tiempo real (~8-14ms)
   private readonly fastDetectorOptions = new faceapi.TinyFaceDetectorOptions({
-    inputSize: 224,
-    scoreThreshold: 0.45
+    inputSize: 192,
+    scoreThreshold: 0.44
   });
 
-  // Detector de alta precisión (SSD MobileNet v1) para extracción biométrica 128-D
-  private readonly highAccuracyDetectorOptions = new faceapi.SsdMobilenetv1Options({
-    minConfidence: 0.58
-  });
-
-  private readonly fallbackDetectorOptions = new faceapi.TinyFaceDetectorOptions({
-    inputSize: 320,
-    scoreThreshold: 0.50
+  // Detector ligero con mayor resolución espacial para extracción 128-D (evita cargar SSD MobileNet de 5.6 MB)
+  private readonly descriptorDetectorOptions = new faceapi.TinyFaceDetectorOptions({
+    inputSize: 256,
+    scoreThreshold: 0.48
   });
 
   private qualityCanvas: HTMLCanvasElement | null = null;
+  private portraitCanvas: HTMLCanvasElement | null = null;
 
-  constructor(private audioService: AudioService) {
-    // Precarga asíncrona en segundo plano para evitar esperas en frío al abrir el login o configuración
-    if (typeof window !== 'undefined') {
-      setTimeout(() => {
-        this.loadModels().catch(() => {});
-      }, 600);
+  constructor(private audioService: AudioService) {}
+
+  private async ensureTfBackendReady(): Promise<void> {
+    try {
+      const tf = (faceapi as any).tf;
+      if (tf) {
+        if (typeof tf.getBackend === 'function' && tf.getBackend() !== 'webgl' && typeof tf.setBackend === 'function') {
+          try {
+            await tf.setBackend('webgl');
+          } catch {
+            // Fallback automático a CPU/WASM
+          }
+        }
+        if (typeof tf.ready === 'function') {
+          await tf.ready();
+        }
+      }
+    } catch {
+      // Backend TF ya inicializado
     }
   }
 
   /**
-   * Carga los modelos de redes neuronales profundas locales (TinyFaceDetector, 68 Landmarks y FaceNet)
-   * y pre-compila los shaders WebGL mediante una pasada de calentamiento en segundo plano.
+   * Carga bajo demanda únicamente los modelos ultraligeros de rastreo y landmarks (~270 KB):
+   * `tinyFaceDetector` + `faceLandmark68TinyNet`.
    */
-  async loadModels(): Promise<void> {
-    if (this.modelsLoaded) return;
-    if (this.modelLoadPromise) return this.modelLoadPromise;
+  async loadTrackingModels(): Promise<void> {
+    if (this.trackingModelsLoaded) return;
+    if (this.trackingLoadPromise) return this.trackingLoadPromise;
 
-    this.modelLoadPromise = (async () => {
-      try {
-        const tf = (faceapi as any).tf;
-        if (tf) {
-          if (typeof tf.getBackend === 'function' && tf.getBackend() !== 'webgl' && typeof tf.setBackend === 'function') {
-            try {
-              await tf.setBackend('webgl');
-            } catch {
-              // Fallback automático al backend disponible (wasm/cpu)
-            }
-          }
-          if (typeof tf.ready === 'function') {
-            await tf.ready();
-          }
-        }
-      } catch {
-        // Ignorar si tf ya está inicializado
-      }
+    this.trackingLoadPromise = (async () => {
+      await this.ensureTfBackendReady();
 
       const candidatePaths = ['/assets/models', 'assets/models', './assets/models'];
       let loaded = false;
@@ -132,65 +110,78 @@ export class BiometricsService {
         try {
           await Promise.all([
             faceapi.nets.tinyFaceDetector.load(p),
-            faceapi.nets.ssdMobilenetv1.load(p),
-            faceapi.nets.faceLandmark68TinyNet.load(p),
-            faceapi.nets.faceLandmark68Net.load(p),
-            faceapi.nets.faceRecognitionNet.load(p)
+            faceapi.nets.faceLandmark68TinyNet.load(p)
           ]);
-          this.modelsLoaded = true;
+          this.activeModelBasePath = p;
+          this.trackingModelsLoaded = true;
           loaded = true;
           break;
         } catch (e) {
-          console.warn(`[BiometricsService] Falló carga de modelos desde ${p}:`, e);
+          console.warn(`[BiometricsService] Falló carga ligera desde ${p}:`, e);
         }
       }
 
       if (!loaded) {
-        this.modelLoadPromise = null;
-        throw new Error('No se pudieron cargar los modelos de Face ID locales');
+        this.trackingLoadPromise = null;
+        throw new Error('No se pudieron cargar los modelos ligeros de detección facial.');
       }
-
-      // Pre-compilar shaders WebGL en segundo plano sin bloquear
-      this.warmUpModels().catch(() => {});
     })();
 
-    return this.modelLoadPromise;
-  }
-
-  private async warmUpModels(): Promise<void> {
-    if (this.modelsWarmedUp || !this.modelsLoaded || typeof document === 'undefined') return;
-    this.modelsWarmedUp = true;
-    try {
-      const dummy = document.createElement('canvas');
-      dummy.width = 96;
-      dummy.height = 96;
-      const ctx = dummy.getContext('2d');
-      if (ctx) {
-        ctx.fillStyle = '#808080';
-        ctx.fillRect(0, 0, 96, 96);
-      }
-      await faceapi
-        .detectSingleFace(dummy, this.fastDetectorOptions)
-        .withFaceLandmarks(false)
-        .withFaceDescriptor();
-    } catch {
-      // Calentamiento best-effort
-    }
+    return this.trackingLoadPromise;
   }
 
   /**
-   * Inicia la cámara web local con resolución ágil y precarga los modelos en paralelo
+   * Carga bajo demanda la red de descriptores 128-D (`faceRecognitionNet`) solo en el instante
+   * en que la prueba de vida fue superada o se captura un ángulo de registro.
+   */
+  async loadRecognitionModel(): Promise<void> {
+    await this.loadTrackingModels();
+    if (this.recognitionModelLoaded) return;
+    if (this.recognitionLoadPromise) return this.recognitionLoadPromise;
+
+    this.recognitionLoadPromise = (async () => {
+      const candidatePaths = [this.activeModelBasePath, '/assets/models', 'assets/models', './assets/models'];
+      let loaded = false;
+      for (const p of candidatePaths) {
+        try {
+          await faceapi.nets.faceRecognitionNet.load(p);
+          this.recognitionModelLoaded = true;
+          loaded = true;
+          break;
+        } catch {
+          // Intentar siguiente ruta candidata
+        }
+      }
+
+      if (!loaded) {
+        this.recognitionLoadPromise = null;
+        throw new Error('No se pudo cargar el modelo de reconocimiento biométrico.');
+      }
+    })();
+
+    return this.recognitionLoadPromise;
+  }
+
+  /**
+   * Alias compatible: inicializa únicamente la etapa ligera de rastreo sin cargar redes pesadas en frío.
+   */
+  async loadModels(): Promise<void> {
+    return this.loadTrackingModels();
+  }
+
+  /**
+   * Inicia la cámara web local con resolución contenida (360x270 @ 20fps) para bajo uso de CPU/GPU.
    */
   async startCamera(videoElement: HTMLVideoElement): Promise<MediaStream> {
     this.stopCamera();
     try {
-      const modelPromise = this.loadModels();
+      const modelPromise = this.loadTrackingModels();
 
       const constraints: MediaStreamConstraints = {
         video: {
-          width: { ideal: 480 },
-          height: { ideal: 360 },
-          frameRate: { ideal: 24, max: 30 },
+          width: { ideal: 360 },
+          height: { ideal: 270 },
+          frameRate: { ideal: 20, max: 24 },
           facingMode: 'user'
         },
         audio: false
@@ -200,7 +191,6 @@ export class BiometricsService {
       videoElement.srcObject = stream;
       await videoElement.play();
 
-      // Asegurar que el primer frame de video tenga dimensiones reales
       let waitTicks = 0;
       while ((videoElement.videoWidth === 0 || videoElement.videoHeight === 0) && waitTicks < 20) {
         await new Promise((r) => setTimeout(r, 30));
@@ -213,8 +203,8 @@ export class BiometricsService {
       console.error('Error al acceder a la cámara:', err);
       throw new Error(
         err.name === 'NotAllowedError'
-          ? 'Permiso de cámara denegado. Habilite el acceso a la cámara en su sistema.'
-          : 'No se pudo inicializar la cámara web.'
+          ? 'Permiso de cámara denegado. Habilite el acceso en la configuración del sistema.'
+          : 'No fue posible iniciar la cámara del dispositivo.'
       );
     }
   }
@@ -419,8 +409,8 @@ export class BiometricsService {
       return { detected: false, score: 0, vector: [] };
     }
 
-    if (!this.modelsLoaded) {
-      await this.loadModels();
+    if (!this.trackingModelsLoaded) {
+      await this.loadTrackingModels();
     }
 
     try {
@@ -434,7 +424,7 @@ export class BiometricsService {
           score: 0,
           vector: [],
           pose: 'unknown',
-          message: 'Encuadre su rostro dentro del óvalo'
+          message: 'Ubique su rostro dentro del visor'
         };
       }
 
@@ -584,29 +574,28 @@ export class BiometricsService {
   }
 
   /**
-   * Extrae el descriptor facial profundo de 128 dimensiones usando SSD MobileNet v1 +
-   * Landmarks 68 completos (alineación dlib precisa) + FaceRecognitionNet (ResNet-34).
+   * Extrae el descriptor facial de 128 dimensiones usando TinyFaceDetector + TinyLandmarks68
+   * + FaceRecognitionNet cargado bajo demanda (ahorrando ~6 MB de VRAM frente a SSD MobileNet).
    */
   async extractFaceDescriptor(video: HTMLVideoElement, captureCleanPhoto: boolean = false): Promise<FaceScanResult> {
     if (!video || video.videoWidth === 0 || video.videoHeight === 0) {
       return { detected: false, score: 0, vector: [] };
     }
 
-    if (!this.modelsLoaded) {
-      await this.loadModels();
+    if (!this.recognitionModelLoaded) {
+      await this.loadRecognitionModel();
     }
 
     try {
-      // Usar detector de alta precisión + landmarks completos (68 puntos) para alineación dlib exacta
       let detection = await faceapi
-        .detectSingleFace(video, this.highAccuracyDetectorOptions)
-        .withFaceLandmarks(false)
+        .detectSingleFace(video, this.descriptorDetectorOptions)
+        .withFaceLandmarks(true)
         .withFaceDescriptor();
 
       if (!detection) {
         detection = await faceapi
-          .detectSingleFace(video, this.fallbackDetectorOptions)
-          .withFaceLandmarks(false)
+          .detectSingleFace(video, this.fastDetectorOptions)
+          .withFaceLandmarks(true)
           .withFaceDescriptor();
       }
 
@@ -616,7 +605,7 @@ export class BiometricsService {
           score: 0,
           vector: [],
           pose: 'unknown',
-          message: 'Encuadre su rostro dentro del óvalo'
+          message: 'Ubique su rostro dentro del visor'
         };
       }
 
@@ -745,28 +734,29 @@ export class BiometricsService {
   }
 
   /**
-   * Sintetiza y reproduce un mensaje de voz femenina (TTS) de bienvenida refinada y natural
+   * Sintetiza un saludo ejecutivo breve y natural al verificar la identidad biométrica.
    */
-  speakWelcome(text: string = 'Bienvenidos a la Plataforma de Sandra Desktop Container, estamos para servirle.', onEnd?: () => void): void {
+  speakWelcome(text: string = 'Identidad confirmada. Bienvenido a Sandra Desktop.', onEnd?: () => void): void {
     this.audioService.speak(text, onEnd);
   }
 
   /**
-   * Genera una fotografía limpia de retrato en formato 512x512 centrada en el rostro del usuario (tipo Pasaporte / Face ID)
-   * Aisla completamente el rostro suprimiendo el torso, cadenas, ropa y el fondo de la habitación.
+   * Genera un retrato compacto (256x256 JPEG @ 0.82) reutilizando un lienzo en memoria
+   * para minimizar asignaciones y reducir en 75% el peso en SQLite.
    */
   captureCleanPortrait(video: HTMLVideoElement, box?: { x: number; y: number; width: number; height: number }): string {
-    const portraitCanvas = document.createElement('canvas');
-    portraitCanvas.width = 512;
-    portraitCanvas.height = 512;
-    const pCtx = portraitCanvas.getContext('2d');
+    if (!this.portraitCanvas) {
+      this.portraitCanvas = document.createElement('canvas');
+      this.portraitCanvas.width = 256;
+      this.portraitCanvas.height = 256;
+    }
+    const pCtx = this.portraitCanvas.getContext('2d');
     if (!pCtx) return '';
 
     const vw = video.videoWidth;
     const vh = video.videoHeight;
 
     if (box && box.width > 20) {
-      // Recorte ajustado al rostro con margen del 40% (muestra absoluta sin torso ni fondo)
       const centerX = box.x + box.width / 2;
       const centerY = box.y + box.height / 2;
       const faceSize = Math.max(box.width, box.height);
@@ -778,15 +768,15 @@ export class BiometricsService {
       const actualH = Math.min(cropSize, vh - cropY);
       const finalSide = Math.min(actualW, actualH);
 
-      pCtx.drawImage(video, cropX, cropY, finalSide, finalSide, 0, 0, 512, 512);
+      pCtx.drawImage(video, cropX, cropY, finalSide, finalSide, 0, 0, 256, 256);
     } else {
       const cropSize = Math.min(vw, vh);
       const startX = (vw - cropSize) / 2;
       const startY = Math.max(0, (vh - cropSize) / 3);
-      pCtx.drawImage(video, startX, startY, cropSize, cropSize, 0, 0, 512, 512);
+      pCtx.drawImage(video, startX, startY, cropSize, cropSize, 0, 0, 256, 256);
     }
 
-    return portraitCanvas.toDataURL('image/jpeg', 0.95);
+    return this.portraitCanvas.toDataURL('image/jpeg', 0.82);
   }
 
   // --- Comandos Tauri Backend ---

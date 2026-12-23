@@ -37,7 +37,7 @@ export class FaceEnrollModalComponent implements OnInit, OnDestroy {
 
   currentStep: EnrollStep = 'camera';
   scanProgress: number = 0;
-  scanInstruction: string = 'Posicione su rostro dentro del óvalo guía';
+  scanInstruction: string = 'Ubique su rostro dentro del visor guía';
   isFaceAligned: boolean = false;
   cameraError: string = '';
   isSaving: boolean = false;
@@ -52,25 +52,24 @@ export class FaceEnrollModalComponent implements OnInit, OnDestroy {
   cleanPhotoBase64: string = '';
   savedProfile: BiometricProfile | null = null;
 
-  // Fotos capturadas de cada ángulo para ensamblar el modelo biométrico
-  anglePhotos: { center?: string; left?: string; right?: string; up?: string } = {};
+  // Fotos capturadas de cada ángulo para ensamblar el modelo biométrico ligero (3 ángulos)
+  anglePhotos: { center?: string; left?: string; right?: string } = {};
 
-  // Estado de los ángulos capturados (Estilo FaceID)
+  // Estado de los 3 ángulos capturados
   completedAngles = {
     center: false,
     left: false,
-    right: false,
-    up: false
+    right: false
   };
 
-  currentAngleStep: number = 0; // 0: Centro, 1: Izquierda, 2: Derecha, 3: Arriba
-  currentAngleProgress: number = 0; // 0 a 100% del ángulo actual
+  currentAngleStep: number = 0; // 0: Centro + Parpadeo, 1: Izquierda, 2: Derecha
+  currentAngleProgress: number = 0;
   isShutterFlashing: boolean = false;
   detectedPose: string = 'center';
   private poseHoldCount: number = 0;
   private scanInterval: any = null;
   private isProcessingFrame: boolean = false;
-  private readonly TICKS_PER_STEP = 3; // ~330ms manteniendo postura con rastreo ligero
+  private readonly TICKS_PER_STEP = 2; // Captura ágil en ~300ms manteniendo postura estable
   private enrollSawEyesClosed = false;
   private enrollBlinkConfirmed = false;
 
@@ -82,8 +81,7 @@ export class FaceEnrollModalComponent implements OnInit, OnDestroy {
   async ngOnInit() {
     this.username = this.initialUsername || '';
     this.password = this.initialPassword || '';
-    // Precargar modelos inmediatamente mientras se monta el DOM
-    this.biometricsService.loadModels().catch(() => {});
+    this.biometricsService.loadTrackingModels().catch(() => {});
     setTimeout(() => {
       this.initCamera();
     }, 80);
@@ -112,7 +110,6 @@ export class FaceEnrollModalComponent implements OnInit, OnDestroy {
       case 0: return 'center';
       case 1: return 'left';
       case 2: return 'right';
-      case 3: return 'up';
       default: return 'center';
     }
   }
@@ -126,15 +123,13 @@ export class FaceEnrollModalComponent implements OnInit, OnDestroy {
         const videoEl = this.videoPlayer.nativeElement;
 
         if (this.currentStep === 'camera') {
-          // Modo vista previa: rastreo rápido de landmarks (~15ms) sin ejecutar FaceNet 128-D
           const result = await this.biometricsService.detectFacePoseOnly(videoEl);
           this.isFaceAligned = result.detected;
           this.detectedPose = result.pose || 'center';
           this.scanInstruction = result.detected
-            ? '¡Rostro encuadrado! Presione "Iniciar Escaneo Biométrico"'
-            : result.message || 'Posicione su rostro dentro del óvalo';
+            ? 'Rostro centrado. Pulse «Iniciar Registro Facial».'
+            : result.message || 'Ubique su rostro dentro del visor';
         } else if (this.currentStep === 'scanning') {
-          // Solo extraer el descriptor pesado de 128-D cuando el usuario ya sostuvo el ángulo objetivo
           const expectedPose = this.getExpectedPoseForStep(this.currentAngleStep);
           const readyToCaptureDescriptor = this.poseHoldCount + 1 >= this.TICKS_PER_STEP;
 
@@ -161,8 +156,7 @@ export class FaceEnrollModalComponent implements OnInit, OnDestroy {
             (this.currentAngleStep !== 0 || this.enrollBlinkConfirmed)
           ) {
             const fullResult = await this.biometricsService.extractFaceDescriptor(videoEl, false);
-            if (fullResult.detected && fullResult.vector.length === 128 && fullResult.score >= 65) {
-              // Preservar la pose validada y verificar consistencia intra-persona antes de aceptar
+            if (fullResult.detected && fullResult.vector.length === 128 && fullResult.score >= 60) {
               fullResult.pose = expectedPose as any;
               this.processScanStep(fullResult);
             } else if (!fullResult.detected && fullResult.message) {
@@ -179,12 +173,12 @@ export class FaceEnrollModalComponent implements OnInit, OnDestroy {
       } finally {
         this.isProcessingFrame = false;
       }
-    }, 110);
+    }, 150);
   }
 
   startScanningProcess() {
     this.currentStep = 'scanning';
-    this.scanProgress = 5;
+    this.scanProgress = 8;
     this.currentAngleStep = 0;
     this.currentAngleProgress = 0;
     this.poseHoldCount = 0;
@@ -195,43 +189,44 @@ export class FaceEnrollModalComponent implements OnInit, OnDestroy {
     this.completedAngles = {
       center: false,
       left: false,
-      right: false,
-      up: false
+      right: false
     };
-    this.scanInstruction = 'Paso 1/4: Mire de frente y parpadee suavemente (Prueba de vida)';
+    // Precargar la red 128-D en segundo plano mientras el usuario parpadea
+    this.biometricsService.loadRecognitionModel().catch(() => {});
+    this.scanInstruction = 'Paso 1 de 3: Mire al frente y parpadee suavemente';
     this.cdr.detectChanges();
   }
 
   private isConsistentWithBaseline(vector: number[]): boolean {
     if (this.collectedVectors.length === 0) return true;
     const dist = this.biometricsService.euclideanDistance(this.collectedVectors[0], vector);
-    return dist <= 0.48;
+    return dist <= 0.50;
   }
 
   processScanStep(result: any) {
     if (!result.detected) {
-      this.scanInstruction = result.message || 'Mantenga su rostro visible dentro del visor...';
-      this.currentAngleProgress = Math.max(0, this.currentAngleProgress - 10);
+      this.scanInstruction = result.message || 'Mantenga su rostro visible en el visor';
+      this.currentAngleProgress = Math.max(0, this.currentAngleProgress - 15);
       return;
     }
 
     const pose = result.pose || 'center';
     const hasDescriptor = Array.isArray(result.vector) && result.vector.length === 128;
 
-    // Paso 0: Centro / Frontal + Parpadeo activo (Anti-Foto)
+    // Paso 0: Toma Frontal + Parpadeo activo
     if (this.currentAngleStep === 0) {
       if (pose === 'center') {
         if (!this.enrollBlinkConfirmed) {
           this.poseHoldCount = Math.min(this.TICKS_PER_STEP - 1, this.poseHoldCount + 1);
           this.scanInstruction = this.enrollSawEyesClosed
-            ? 'Paso 1/4: ¡Perfecto! Abra los ojos mirando de frente...'
-            : 'Paso 1/4: Mire de frente y parpadee suavemente (Prueba de vida)';
+            ? 'Paso 1 de 3: Abra los ojos mirando al frente'
+            : 'Paso 1 de 3: Mire al frente y parpadee suavemente';
         } else {
           this.poseHoldCount++;
-          this.scanInstruction = '¡Vida activa confirmada! Capturando toma frontal...';
+          this.scanInstruction = 'Presencia confirmada. Capturando toma frontal...';
         }
       } else {
-        this.scanInstruction = 'Paso 1/4: Mire directamente de frente a la cámara...';
+        this.scanInstruction = 'Paso 1 de 3: Alinee su mirada al frente';
         this.poseHoldCount = Math.max(0, this.poseHoldCount - 1);
       }
 
@@ -243,20 +238,20 @@ export class FaceEnrollModalComponent implements OnInit, OnDestroy {
         this.cleanPhotoBase64 = this.biometricsService.captureCleanPortrait(this.videoPlayer.nativeElement, result.box);
         this.anglePhotos.center = this.cleanPhotoBase64;
         this.completedAngles.center = true;
-        this.scanProgress = 25;
+        this.scanProgress = 34;
         this.currentAngleStep = 1;
         this.poseHoldCount = 0;
         this.currentAngleProgress = 0;
-        this.scanInstruction = 'Paso 2/4: Gire su rostro suavemente hacia la IZQUIERDA ⮜';
+        this.scanInstruction = 'Paso 2 de 3: Gire levemente el rostro hacia la izquierda';
       }
     }
-    // Paso 1: Giro Izquierda
+    // Paso 1: Giro Izquierdo
     else if (this.currentAngleStep === 1) {
       if (pose === 'left') {
         this.poseHoldCount++;
-        this.scanInstruction = '¡Excelente! Mantenga el giro suave hacia la izquierda...';
+        this.scanInstruction = 'Capturando perfil izquierdo...';
       } else {
-        this.scanInstruction = 'Paso 2/4: Gire su rostro suavemente hacia la IZQUIERDA ⮜...';
+        this.scanInstruction = 'Paso 2 de 3: Gire levemente hacia la izquierda';
         this.poseHoldCount = Math.max(0, this.poseHoldCount - 1);
       }
 
@@ -264,28 +259,28 @@ export class FaceEnrollModalComponent implements OnInit, OnDestroy {
 
       if (this.poseHoldCount >= this.TICKS_PER_STEP && hasDescriptor) {
         if (!this.isConsistentWithBaseline(result.vector)) {
-          this.poseHoldCount = Math.max(0, this.poseHoldCount - 2);
-          this.scanInstruction = 'Giro muy pronunciado o rostro distinto. Gire suavemente hacia la IZQUIERDA.';
+          this.poseHoldCount = Math.max(0, this.poseHoldCount - 1);
+          this.scanInstruction = 'Giro excesivo. Rote con suavidad hacia la izquierda.';
           return;
         }
         this.triggerShutterFlash();
         this.collectedVectors.push(result.vector);
         this.anglePhotos.left = this.biometricsService.captureCleanPortrait(this.videoPlayer.nativeElement, result.box);
         this.completedAngles.left = true;
-        this.scanProgress = 50;
+        this.scanProgress = 68;
         this.currentAngleStep = 2;
         this.poseHoldCount = 0;
         this.currentAngleProgress = 0;
-        this.scanInstruction = 'Paso 3/4: Gire su rostro suavemente hacia la DERECHA ⮞';
+        this.scanInstruction = 'Paso 3 de 3: Gire levemente el rostro hacia la derecha';
       }
     }
-    // Paso 2: Giro Derecha
+    // Paso 2: Giro Derecho
     else if (this.currentAngleStep === 2) {
       if (pose === 'right') {
         this.poseHoldCount++;
-        this.scanInstruction = '¡Excelente! Mantenga el giro suave hacia la derecha...';
+        this.scanInstruction = 'Capturando perfil derecho...';
       } else {
-        this.scanInstruction = 'Paso 3/4: Gire su rostro suavemente hacia la DERECHA ⮞...';
+        this.scanInstruction = 'Paso 3 de 3: Gire levemente hacia la derecha';
         this.poseHoldCount = Math.max(0, this.poseHoldCount - 1);
       }
 
@@ -293,53 +288,24 @@ export class FaceEnrollModalComponent implements OnInit, OnDestroy {
 
       if (this.poseHoldCount >= this.TICKS_PER_STEP && hasDescriptor) {
         if (!this.isConsistentWithBaseline(result.vector)) {
-          this.poseHoldCount = Math.max(0, this.poseHoldCount - 2);
-          this.scanInstruction = 'Giro muy pronunciado o rostro distinto. Gire suavemente hacia la DERECHA.';
+          this.poseHoldCount = Math.max(0, this.poseHoldCount - 1);
+          this.scanInstruction = 'Giro excesivo. Rote con suavidad hacia la derecha.';
           return;
         }
         this.triggerShutterFlash();
         this.collectedVectors.push(result.vector);
         this.anglePhotos.right = this.biometricsService.captureCleanPortrait(this.videoPlayer.nativeElement, result.box);
         this.completedAngles.right = true;
-        this.scanProgress = 75;
-        this.currentAngleStep = 3;
-        this.poseHoldCount = 0;
-        this.currentAngleProgress = 0;
-        this.scanInstruction = 'Paso 4/4: Incline suavemente su rostro hacia ARRIBA ⮝';
-      }
-    }
-    // Paso 3: Inclinación Arriba
-    else if (this.currentAngleStep === 3) {
-      if (pose === 'up') {
-        this.poseHoldCount++;
-        this.scanInstruction = '¡Excelente! Mantenga la inclinación suave hacia arriba...';
-      } else {
-        this.scanInstruction = 'Paso 4/4: Incline suavemente su rostro hacia ARRIBA ⮝...';
-        this.poseHoldCount = Math.max(0, this.poseHoldCount - 1);
-      }
-
-      this.currentAngleProgress = Math.min(100, Math.round((this.poseHoldCount / this.TICKS_PER_STEP) * 100));
-
-      if (this.poseHoldCount >= this.TICKS_PER_STEP && hasDescriptor) {
-        if (!this.isConsistentWithBaseline(result.vector)) {
-          this.poseHoldCount = Math.max(0, this.poseHoldCount - 2);
-          this.scanInstruction = 'Inclinación muy pronunciada o rostro distinto. Incline suavemente hacia ARRIBA.';
-          return;
-        }
-        this.triggerShutterFlash();
-        this.collectedVectors.push(result.vector);
-        this.anglePhotos.up = this.biometricsService.captureCleanPortrait(this.videoPlayer.nativeElement, result.box);
-        this.completedAngles.up = true;
         this.scanProgress = 100;
-        this.currentAngleStep = 4;
-        this.scanInstruction = '¡Modelo biométrico completado con éxito!';
+        this.currentAngleStep = 3;
+        this.scanInstruction = 'Perfil biométrico completado.';
 
         setTimeout(() => {
           this.stopScanning();
           this.biometricsService.stopCamera();
           this.currentStep = 'credentials';
           this.cdr.detectChanges();
-        }, 450);
+        }, 380);
       }
     }
   }

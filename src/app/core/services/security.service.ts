@@ -98,6 +98,13 @@ export class SecurityService {
     private _mailboxRefreshTrigger = new Subject<string | undefined>();
     public mailboxRefreshTrigger$ = this._mailboxRefreshTrigger.asObservable();
 
+    private _incomingVaultDraftTrigger = new Subject<void>();
+    public incomingVaultDraft$ = this._incomingVaultDraftTrigger.asObservable();
+
+    notifyIncomingVaultDraft(): void {
+        this._incomingVaultDraftTrigger.next();
+    }
+
     private _revisionCount = new BehaviorSubject<number>(0);
     public revisionCount$ = this._revisionCount.asObservable();
 

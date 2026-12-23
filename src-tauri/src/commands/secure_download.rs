@@ -148,57 +148,30 @@ async fn descargar_y_procesar_archivo<R: Runtime>(
     group_name: &str,
 ) -> Result<(), String> {
     let url = format!("https://{}:{}/v1/api/dwscdnstream", ip, port);
-    
-    // Obtener hash de la DB si es necesario (lógica duplicada de api.rs para seguridad)
-    let mut final_hash = hash_ref.clone();
-    if let Ok(conn) = state.0.lock() {
-        if let Ok(db_hash) = conn.query_row(
-            "SELECT hash FROM connections WHERE ip_address = ?1 AND port = ?2 ORDER BY id DESC LIMIT 1",
-            rusqlite::params![ip, port],
-            |row| row.get::<_, Option<String>>(0)
-        ) {
-            if let Some(h) = db_hash {
-                if !h.is_empty() {
-                    final_hash = h;
-                }
-            }
-        }
-    }
 
+    let final_hash = crate::commands::api::resolve_connection_hash(state, ip, port, hash_ref);
     let client = reqwest::Client::builder()
         .danger_accept_invalid_certs(true)
         .build()
         .map_err(|e| format!("Error creando cliente: {}", e))?;
 
-    let secret = if final_hash.len() >= 32 { &final_hash[0..32] } else { &final_hash };
-
-    // Headers de seguridad
-    let stats = crate::commands::monitor::collect_system_stats();
-    let context_val = serde_json::json!({
-        "os_info": stats.os_info,
-        "mac_address": stats.mac_address,
-        "network": stats.local_ip
-    });
-    let context_str = serde_json::to_string(&context_val).unwrap_or_default();
-    use base64::{engine::general_purpose, Engine as _};
-    let encoded_b64 = general_purpose::STANDARD.encode(context_str);
-    let encoded_device_context = crate::sha256::Sha256Service::encrypt_device_context(
-        &serde_json::Value::String(encoded_b64),
-        secret,
-    ).map_err(|e| format!("Crypto error: {}", e))?;
-
-    let timestamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis()
-        .to_string();
+    let (encoded_device_context, timestamp, secret) =
+        crate::commands::api::compute_sandra_security_triplet(&final_hash)?;
 
     let mut headers = reqwest::header::HeaderMap::new();
-    headers.insert("X-Device-Context", encoded_device_context.parse().unwrap());
-    headers.insert("X-Timestamp", timestamp.parse().unwrap());
-    headers.insert("Web-API-key", secret.parse().unwrap());
-    if let Some(t) = token {
-        headers.insert(reqwest::header::AUTHORIZATION, format!("Bearer {}", t).parse().unwrap());
+    if let Ok(hv) = encoded_device_context.parse() {
+        headers.insert("X-Device-Context", hv);
+    }
+    if let Ok(hv) = timestamp.parse() {
+        headers.insert("X-Timestamp", hv);
+    }
+    if let Ok(hv) = secret.parse() {
+        headers.insert("Web-API-key", hv);
+    }
+    if let Some(t) = token.filter(|t| !t.trim().is_empty()) {
+        if let Ok(hv) = format!("Bearer {}", t.trim()).parse() {
+            headers.insert(reqwest::header::AUTHORIZATION, hv);
+        }
     }
 
     let payload = WTypeFile {

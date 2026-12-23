@@ -506,6 +506,13 @@ export class AppComponent implements OnInit, DoCheck {
       this.loadApps();
     });
 
+    // Navegación programática entre módulos protegidos (ej. Bóveda -> Área de Seguridad)
+    this.appState.onNavigationRequest.subscribe((tabId: string) => {
+      this.zone.run(() => {
+        this.handleNavigationRequest(tabId);
+      });
+    });
+
     // Intercept Window Close
     const win = getCurrentWindow();
     win.onCloseRequested(async (event) => {

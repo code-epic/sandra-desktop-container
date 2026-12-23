@@ -435,155 +435,147 @@
 
   <app-inspector [class.global-blur]="showControlPanel"></app-inspector>
 
-  <!-- Modal de Instalación/Desinstalación Elegante (installModal) -->
-  <div class="modal-overlay" *ngIf="installModal.show">
-    <div class="modal-card activity-modal fade-in-up">
-      <!-- Close Button (X) - Only visible on success/error -->
-      <button class="btn-close-modal-x" *ngIf="installModal.error || installModal.success" (click)="closeModal()">
+  <!-- Modal de Instalación/Desinstalación Modernizado (installModal) -->
+  <div class="sdc-modal-overlay" *ngIf="installModal.show">
+    <div class="sdc-modal-card">
+      <div class="sdc-modal-orb"
+        [class.tone-danger]="!!installModal.error"
+        [class.tone-emerald]="!!installModal.success && !installModal.error"
+        [class.tone-info]="!installModal.error && !installModal.success">
+        <span class="sdc-orb-ring"></span>
+        <i class="fas"
+          [class.fa-triangle-exclamation]="!!installModal.error"
+          [class.fa-check]="!!installModal.success && !installModal.error"
+          [class.fa-gear]="!installModal.error && !installModal.success"
+          [class.fa-spin]="!installModal.error && !installModal.success"></i>
+      </div>
+
+      <button type="button" class="sdc-modal-close" *ngIf="installModal.error || installModal.success" (click)="closeModal()">
         <i class="fas fa-times"></i>
       </button>
 
-      <div class="modal-body-clean">
-        <!-- Visual Header depending on state -->
-        <div class="modal-visual-header" [ngClass]="{
-            'error-header': installModal.error,
-            'success-header': installModal.success,
-            'info-header': !installModal.error && !installModal.success
-        }">
-          <div class="icon-pulse-wrapper" [ngClass]="{
-              'error-pulse': installModal.error,
-              'success-pulse': installModal.success,
-              'info-pulse': !installModal.error && !installModal.success
-          }">
-            <i class="fas" [ngClass]="{
-                'fa-exclamation-triangle': installModal.error,
-                'fa-check': installModal.success,
-                'fa-cog fa-spin': !installModal.error && !installModal.success
-            }"></i>
-          </div>
-        </div>
+      <h3 class="sdc-modal-title">{{ installModal.title }}</h3>
 
-        <h3 class="modal-title-clean">{{ installModal.title }}</h3>
+      <p class="sdc-modal-subtitle" [class.is-error]="!!installModal.error">
+        {{ installModal.error || installModal.message }}
+      </p>
 
-        <p class="modal-msg-clean" [class.error-text]="installModal.error">
-          {{ installModal.error || installModal.message }}
-        </p>
+      <div class="progress-track sdc-modal-progress-wrap" *ngIf="!installModal.error && !installModal.success">
+        <div class="progress-bar-indeterminate"></div>
+      </div>
 
-        <!-- Progress Track (only when loading) -->
-        <div class="progress-track" *ngIf="!installModal.error && !installModal.success"
-          style="margin: 20px auto; width: 80%;">
-          <div class="progress-bar-indeterminate"></div>
-        </div>
-
-        <!-- Actions -->
-        <div class="modal-actions-spread" *ngIf="installModal.error || installModal.success">
-          <button [ngClass]="installModal.error ? 'btn-modal-cancel' : 'btn-modal-save'" (click)="closeModal()">
-            {{ installModal.error ? 'Cerrar' : 'Entendido' }}
-          </button>
-        </div>
+      <div class="sdc-modal-actions" *ngIf="installModal.error || installModal.success">
+        <button type="button" [ngClass]="installModal.error ? 'sdc-btn-ghost' : 'sdc-btn-emerald'" (click)="closeModal()">
+          {{ installModal.error ? 'Cerrar' : 'Entendido' }}
+        </button>
       </div>
     </div>
   </div>
 
-  <!-- Modal de Confirmación Elegante (Desinstalar App) -->
-  <div class="modal-overlay" *ngIf="confirmModal.show">
-    <div class="modal-card activity-modal fade-in-up">
-      <!-- Close Button (X) - Cancels Action -->
-      <button class="btn-close-modal-x" (click)="cancelDelete()">
+  <!-- Modal de Confirmación Desinstalar App Modernizado -->
+  <div class="sdc-modal-overlay" *ngIf="confirmModal.show" (click)="cancelDelete()">
+    <div class="sdc-modal-card" (click)="$event.stopPropagation()">
+      <div class="sdc-modal-orb tone-danger">
+        <span class="sdc-orb-ring"></span>
+        <i class="fas fa-trash-can"></i>
+      </div>
+
+      <button type="button" class="sdc-modal-close" (click)="cancelDelete()">
         <i class="fas fa-times"></i>
       </button>
 
-      <div class="modal-body-clean">
-        <div class="modal-visual-header error-header">
-          <div class="icon-pulse-wrapper error-pulse">
-            <i class="fas fa-trash-alt"></i>
-          </div>
+      <h3 class="sdc-modal-title">{{ confirmModal.title }}</h3>
+
+      <p class="sdc-modal-subtitle">
+        ¿Confirma que desea desinstalar la aplicación <strong>{{ confirmModal.appName }}</strong>?
+      </p>
+
+      <div class="sdc-modal-summary">
+        <div class="sdc-summary-row">
+          <span class="sdc-summary-label"><i class="fas fa-cube"></i> Paquete</span>
+          <span class="sdc-summary-val">{{ confirmModal.appName }}</span>
         </div>
-
-        <h3 class="modal-title-clean">{{ confirmModal.title }}</h3>
-
-        <p class="modal-msg-clean">
-          ¿Estás seguro de que deseas desinstalar la aplicación <strong>{{ confirmModal.appName }}</strong>?
-          <span class="sub-text">Esta acción eliminará todos los archivos locales y no se puede deshacer.</span>
-        </p>
-
-        <div class="modal-actions-spread">
-          <button class="btn-modal-confirm" (click)="confirmDelete()">
-            Desinstalar
-          </button>
-          <button class="btn-modal-cancel" (click)="cancelDelete()">
-            Mantener App
-          </button>
+        <div class="sdc-summary-row">
+          <span class="sdc-summary-label"><i class="fas fa-shield-halved"></i> Impacto</span>
+          <code class="sdc-summary-code">Elimina caché local</code>
         </div>
+      </div>
+
+      <div class="sdc-modal-actions">
+        <button type="button" class="sdc-btn-danger" (click)="confirmDelete()">
+          <i class="fas fa-trash-can"></i> Desinstalar
+        </button>
+        <button type="button" class="sdc-btn-ghost" (click)="cancelDelete()">
+          Conservar App
+        </button>
       </div>
     </div>
   </div>
 
-  <!-- Modal Monitor de Actividad (Rediseñado) -->
-  <div class="modal-overlay" *ngIf="showSaveLogModal">
-    <div class="modal-card activity-modal fade-in-up">
-      <!-- Close Button (X) - Cancels Close Action -->
-      <button class="btn-close-modal-x" (click)="cancelCloseTab()">
+  <!-- Modal Registro de Actividad al Cerrar Pestaña (Suavizado y Modernizado) -->
+  <div class="sdc-modal-overlay" *ngIf="showSaveLogModal" (click)="cancelCloseTab()">
+    <div class="sdc-modal-card" (click)="$event.stopPropagation()">
+      <div class="sdc-modal-orb tone-emerald">
+        <span class="sdc-orb-ring"></span>
+        <i class="fas fa-network-wired"></i>
+      </div>
+
+      <button type="button" class="sdc-modal-close" (click)="cancelCloseTab()" title="Permanecer en la pestaña">
         <i class="fas fa-times"></i>
       </button>
 
-      <div class="modal-body-clean">
-        <div class="modal-visual-header">
-          <div class="icon-pulse-wrapper">
-            <i class="fas fa-network-wired"></i>
-          </div>
+      <h3 class="sdc-modal-title">Registro de Actividad</h3>
+
+      <p class="sdc-modal-subtitle">
+        Se ha registrado actividad de red en esta sesión. ¿Desea almacenar las trazas en el Inspector Central antes de cerrar la pestaña?
+      </p>
+
+      <div class="sdc-modal-summary">
+        <div class="sdc-summary-row">
+          <span class="sdc-summary-label"><i class="fas fa-satellite-dish"></i> Estado</span>
+          <code class="sdc-summary-code">TRAZAS CAPTURADAS</code>
         </div>
-
-        <h3 class="modal-title-clean">Registro de Actividad</h3>
-
-        <p class="modal-msg-clean">
-          Hemos detectado tráfico de red en esta sesión.
-          <span class="sub-text">¿Deseas guardar el registro de conexiones antes de cerrar la pestaña?</span>
-        </p>
-
-        <div class="modal-actions-spread">
-          <button class="btn-modal-confirm" (click)="confirmCloseTab(true)">
-            Guardar log y cerrar
-          </button>
-          <button class="btn-modal-cancel" (click)="confirmCloseTab(false)">
-            Cerrar sin guardar
-          </button>
+        <div class="sdc-summary-row">
+          <span class="sdc-summary-label"><i class="fas fa-database"></i> Almacenamiento</span>
+          <span class="sdc-summary-val">Inspector Central · SQLite</span>
         </div>
+      </div>
+
+      <div class="sdc-modal-actions">
+        <button type="button" class="sdc-btn-emerald" (click)="confirmCloseTab(true)">
+          <i class="fas fa-floppy-disk"></i> Guardar y cerrar
+        </button>
+        <button type="button" class="sdc-btn-ghost" (click)="confirmCloseTab(false)">
+          Cerrar sin guardar
+        </button>
       </div>
     </div>
   </div>
 
-  <!-- Generic Modal (Info/Success/Error) -->
-  <div class="modal-overlay" *ngIf="genericModal.show">
-    <div class="modal-card activity-modal fade-in-up">
-      <!-- Info Header -->
-      <div class="modal-visual-header info-header" *ngIf="genericModal.type === 'info'">
-        <div class="icon-pulse-wrapper info-pulse">
-          <i class="fas" [ngClass]="genericModal.infoIcon || 'fa-info-circle'"></i>
-        </div>
-      </div>
-      <!-- Error/Warning Header -->
-      <div class="modal-visual-header error-header" *ngIf="genericModal.type === 'error'">
-        <div class="icon-pulse-wrapper error-pulse">
-          <i class="fas fa-exclamation-circle"></i>
-        </div>
-      </div>
-      <!-- Success Header -->
-      <div class="modal-visual-header success-header" *ngIf="genericModal.type === 'success'">
-        <div class="icon-pulse-wrapper success-pulse">
-          <i class="fas fa-clipboard-check"></i>
-        </div>
+  <!-- Generic Modal Modernizado (Info/Success/Error) -->
+  <div class="sdc-modal-overlay" *ngIf="genericModal.show" (click)="closeGenericModal()">
+    <div class="sdc-modal-card" (click)="$event.stopPropagation()">
+      <div class="sdc-modal-orb"
+        [class.tone-info]="genericModal.type === 'info'"
+        [class.tone-danger]="genericModal.type === 'error'"
+        [class.tone-emerald]="genericModal.type === 'success'">
+        <span class="sdc-orb-ring"></span>
+        <i class="fas"
+          *ngIf="genericModal.type === 'info'"
+          [ngClass]="genericModal.infoIcon || 'fa-circle-info'"></i>
+        <i class="fas fa-circle-exclamation" *ngIf="genericModal.type === 'error'"></i>
+        <i class="fas fa-clipboard-check" *ngIf="genericModal.type === 'success'"></i>
       </div>
 
-      <div class="modal-body-clean">
-        <h3 class="modal-title-clean" style="text-align: center; margin-top: 20px;">{{ genericModal.title }}</h3>
-        <div class="modal-msg-clean" style="text-align: center; padding: 0 10px; margin-bottom: 25px;" [innerHTML]="genericModal.message"></div>
+      <h3 class="sdc-modal-title">{{ genericModal.title }}</h3>
+      <div class="sdc-modal-subtitle" [innerHTML]="genericModal.message"></div>
 
-      </div>
-      <div class="modal-actions-spread">
-        <!-- Dynamically color the button depending on the type and ensure it is green/accept for success/info -->
-        <button [ngClass]="genericModal.type === 'error' ? 'btn-modal-confirm' : 'btn-modal-save'"
-          (click)="closeGenericModal()">Aceptar</button>
+      <div class="sdc-modal-actions">
+        <button type="button"
+          [ngClass]="genericModal.type === 'error' ? 'sdc-btn-danger' : 'sdc-btn-emerald'"
+          (click)="closeGenericModal()">
+          Aceptar
+        </button>
       </div>
     </div>
   </div>
@@ -621,150 +613,152 @@
     (onComplete)="handleSetupComplete($event)">
   </app-setup-wizard>
 
-  <!-- UNLOCK TAB MODAL -->
-  <div class="modal-overlay" *ngIf="showUnlockTabModal">
-    <div class="modal-card">
-      <div class="lock-icon-modal">
+  <!-- UNLOCK TAB MODAL (Modernizado) -->
+  <div class="sdc-modal-overlay" *ngIf="showUnlockTabModal" (click)="cancelTabUnlock()">
+    <div class="sdc-modal-card" (click)="$event.stopPropagation()">
+      <div class="sdc-modal-orb tone-amber">
+        <span class="sdc-orb-ring"></span>
         <i class="fas fa-lock"></i>
       </div>
-      <h3 class="modal-title">Documento Protegido</h3>
-      <p class="modal-message" style="margin-bottom: 5px; font-size: 13px; color: #78909c;">Este archivo está bloqueado
-        para visualización.</p>
-
-      <div class="modal-body">
-        <div style="margin: 20px 0; display: flex; justify-content: center;">
-          <input type="password" [(ngModel)]="unlockTabPin" placeholder="PIN de Acceso"
-            (keyup.enter)="submitTabUnlock()" autofocus class="pin-input-field">
-        </div>
-        <div class="modal-actions">
-          <button class="btn-modal-cancel" (click)="cancelTabUnlock()">Cancelar</button>
-          <button class="btn-modal-confirm" (click)="submitTabUnlock()">Desbloquear</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- DEVTOOLS KEY ACCESS MODAL -->
-  <div class="modal-overlay" *ngIf="showDevToolsModal" style="z-index: 100000;">
-    <div class="modal-card">
-      <div class="lock-icon-modal" style="background: rgba(33, 150, 243, 0.1); color: #2196f3;">
-        <i class="fas fa-code"></i>
-      </div>
-      <h3 class="modal-title">Herramientas de Desarrollador</h3>
-      <p class="modal-message" style="margin-bottom: 5px; font-size: 13px; color: #78909c;">
-        Ingrese la clave para activar las herramientas de desarrollador.
+      <h3 class="sdc-modal-title">Documento Protegido</h3>
+      <p class="sdc-modal-subtitle">
+        Este archivo requiere autenticación local para habilitar su lectura.
       </p>
 
-      <div class="modal-body">
-        <div style="margin: 20px 0; display: flex; justify-content: center;">
-          <input type="password" [(ngModel)]="devToolsPassword" placeholder="Clave de Acceso"
-            (keyup.enter)="submitDevToolsUnlock()" autofocus class="pin-input-field">
-        </div>
-        <div class="modal-actions">
-          <button class="btn-modal-cancel" (click)="cancelDevToolsUnlock()">Cancelar</button>
-          <button class="btn-modal-confirm" (click)="submitDevToolsUnlock()" style="background: #2196f3; color: white;">Confirmar</button>
-        </div>
+      <div class="sdc-pin-box">
+        <input type="password" [(ngModel)]="unlockTabPin" placeholder="PIN de Acceso"
+          (keyup.enter)="submitTabUnlock()" autofocus class="pin-input-field">
+      </div>
+      <div class="sdc-modal-actions">
+        <button type="button" class="sdc-btn-emerald" (click)="submitTabUnlock()">
+          <i class="fas fa-unlock-keyhole"></i> Desbloquear
+        </button>
+        <button type="button" class="sdc-btn-ghost" (click)="cancelTabUnlock()">Cancelar</button>
       </div>
     </div>
   </div>
 
-  <!-- EXIT APPLICATION MODAL -->
-  <div class="modal-overlay" *ngIf="exitModal.show" style="z-index: 99999;">
-    <div class="modal-card exit-card" [class.closing]="exitModal.closing">
-      <div class="exit-icon-container">
-        <div class="exit-ring"></div>
+  <!-- DEVTOOLS KEY ACCESS MODAL (Modernizado) -->
+  <div class="sdc-modal-overlay z-top" *ngIf="showDevToolsModal" (click)="cancelDevToolsUnlock()">
+    <div class="sdc-modal-card" (click)="$event.stopPropagation()">
+      <div class="sdc-modal-orb tone-info">
+        <span class="sdc-orb-ring"></span>
+        <i class="fas fa-code"></i>
+      </div>
+      <h3 class="sdc-modal-title">Herramientas de Diagnóstico</h3>
+      <p class="sdc-modal-subtitle">
+        Ingrese la clave autorizada para abrir el inspector técnico de desarrollo.
+      </p>
+
+      <div class="sdc-pin-box">
+        <input type="password" [(ngModel)]="devToolsPassword" placeholder="Clave de Acceso"
+          (keyup.enter)="submitDevToolsUnlock()" autofocus class="pin-input-field">
+      </div>
+      <div class="sdc-modal-actions">
+        <button type="button" class="sdc-btn-sky" (click)="submitDevToolsUnlock()">
+          <i class="fas fa-terminal"></i> Habilitar
+        </button>
+        <button type="button" class="sdc-btn-ghost" (click)="cancelDevToolsUnlock()">Cancelar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- EXIT APPLICATION MODAL (Modernizado) -->
+  <div class="sdc-modal-overlay z-top" *ngIf="exitModal.show">
+    <div class="sdc-modal-card" [class.closing]="exitModal.closing">
+      <div class="sdc-modal-orb tone-danger">
+        <span class="sdc-orb-ring"></span>
         <i class="fas" [class.fa-power-off]="!exitModal.closing" [class.fa-circle-notch]="exitModal.closing"
           [class.fa-spin]="exitModal.closing"></i>
       </div>
 
-      <h2 class="modal-title">{{ exitModal.closing ? 'Cerrando Sistema' : '¿Deseas Salir?' }}</h2>
-      <p class="modal-message">
-        <ng-container *ngIf="exitModal.closing; else notClosingMsg">
-          <div style="display: flex; flex-direction: column; align-items: center; gap: 8px;">
-            <span style="font-size: 1.1em; font-weight: 500; color: #455A64;">{{ logoutStep }}</span>
-            <span style="font-size: 0.85em; color: #90A4AE;">Por favor espere...</span>
-          </div>
-        </ng-container>
-        <ng-template #notClosingMsg>
-          Se finalizarán todas las tareas y sesiones activas del terminal.
-        </ng-template>
+      <h3 class="sdc-modal-title">{{ exitModal.closing ? 'Cerrando Sandra Desktop' : '¿Desea Cerrar la Aplicación?' }}</h3>
+
+      <p class="sdc-modal-subtitle" *ngIf="!exitModal.closing">
+        Se cerrarán de forma segura las sesiones activas y canales encriptados del contenedor.
       </p>
+
+      <div class="sdc-modal-summary" *ngIf="exitModal.closing">
+        <div class="sdc-summary-row">
+          <span class="sdc-summary-label"><i class="fas fa-sync fa-spin"></i> Etapa</span>
+          <span class="sdc-summary-val">{{ logoutStep }}</span>
+        </div>
+        <div class="sdc-summary-row">
+          <span class="sdc-summary-label"><i class="fas fa-shield-halved"></i> Estado</span>
+          <code class="sdc-summary-code">LIBERANDO RECURSOS</code>
+        </div>
+      </div>
 
       <div class="exit-loader" *ngIf="exitModal.closing">
         <div class="exit-loader-bar"></div>
       </div>
 
-      <div class="modal-actions" *ngIf="!exitModal.closing">
-        <button class="btn-modal-cancel" (click)="exitModal.show = false">Permanecer</button>
-        <button class="btn-modal-confirm exit-btn" (click)="confirmExit()">Salir de SandraDC</button>
+      <div class="sdc-modal-actions" *ngIf="!exitModal.closing">
+        <button type="button" class="sdc-btn-danger" (click)="confirmExit()">
+          <i class="fas fa-power-off"></i> Salir de Sandra
+        </button>
+        <button type="button" class="sdc-btn-ghost" (click)="exitModal.show = false">
+          Permanecer
+        </button>
       </div>
     </div>
   </div>
 
-  <!-- MODAL DE PREGUNTA GENÉRICO (CUSTOM CONFIRM) -->
-  <div class="modal-overlay" *ngIf="questionModal.show" style="z-index: 99999;">
-    <div class="modal-card activity-modal fade-in-up">
-      <div class="modal-body-clean">
-        <div class="modal-visual-header info-header" style="justify-content: center;">
-          <div class="icon-pulse-wrapper info-pulse">
-            <i class="fas fa-question-circle"></i>
-          </div>
-        </div>
-        <h3 class="modal-title-clean" style="text-align: center;">{{ questionModal.title }}</h3>
-        <p class="modal-msg-clean" style="text-align: center; white-space: pre-wrap; margin-bottom: 25px;">{{
-          questionModal.message }}</p>
+  <!-- MODAL DE PREGUNTA GENÉRICO (Modernizado) -->
+  <div class="sdc-modal-overlay z-top" *ngIf="questionModal.show">
+    <div class="sdc-modal-card">
+      <div class="sdc-modal-orb tone-info">
+        <span class="sdc-orb-ring"></span>
+        <i class="fas fa-circle-question"></i>
+      </div>
+      <h3 class="sdc-modal-title">{{ questionModal.title }}</h3>
+      <p class="sdc-modal-subtitle pre-line">{{ questionModal.message }}</p>
 
-        <div class="modal-actions-spread">
-          <button class="btn-modal-save" (click)="questionModal.onConfirm()">{{ questionModal.confirmText }}</button>
-          <button class="btn-modal-cancel" (click)="questionModal.onCancel()">{{ questionModal.cancelText }}</button>
-        </div>
+      <div class="sdc-modal-actions">
+        <button type="button" class="sdc-btn-emerald" (click)="questionModal.onConfirm()">{{ questionModal.confirmText }}</button>
+        <button type="button" class="sdc-btn-ghost" (click)="questionModal.onCancel()">{{ questionModal.cancelText }}</button>
       </div>
     </div>
   </div>
 
-  <!-- JWT SETUP MODAL (Initial Config) -->
-  <div class="modal-overlay" *ngIf="showJwtSetupModal" style="z-index: 100000;">
-    <div class="modal-card activity-modal fade-in-up">
-      <div class="modal-body-clean">
-        <div class="modal-visual-header info-header" style="justify-content: center;">
-          <div class="icon-pulse-wrapper info-pulse">
-            <i class="fas fa-shield-halved"></i>
-          </div>
-        </div>
-        <h3 class="modal-title-clean" style="text-align: center;">Seguridad JWT</h3>
+  <!-- JWT SETUP MODAL (Modernizado) -->
+  <div class="sdc-modal-overlay z-top" *ngIf="showJwtSetupModal">
+    <div class="sdc-modal-card">
+      <div class="sdc-modal-orb tone-emerald">
+        <span class="sdc-orb-ring"></span>
+        <i class="fas fa-shield-halved"></i>
+      </div>
+      <h3 class="sdc-modal-title">Persistencia de Sesión JWT</h3>
+      <p class="sdc-modal-subtitle">
+        Defina cómo desea conservar el token de autenticación en este equipo.
+      </p>
 
-        <div class="jwt-description-box">
-          <i class="fas fa-info-circle jwt-desc-icon"></i>
-          <p class="jwt-description-text">
-            Configure la persistencia del token de seguridad. Esto permitirá que su sesión se mantenga activa según sus
-            preferencias de privacidad.
-          </p>
+      <div class="jwt-setup-group">
+        <label class="jwt-setup-label">Almacenamiento de Token</label>
+        <div class="jwt-input-wrapper">
+          <i class="fas fa-database jwt-input-icon"></i>
+          <select [(ngModel)]="config.access.jwtStorage">
+            <option value="sessionStorage">Session Storage (Recomendado)</option>
+            <option value="localStorage">Local Storage (Persistente)</option>
+          </select>
         </div>
+      </div>
 
-        <div class="jwt-setup-group">
-          <label class="jwt-setup-label">Almacenamiento de Token</label>
-          <div class="jwt-input-wrapper">
-            <i class="fas fa-database jwt-input-icon"></i>
-            <select [(ngModel)]="config.access.jwtStorage">
-              <option value="sessionStorage">Session Storage (Recomendado)</option>
-              <option value="localStorage">Local Storage (Persistente)</option>
-            </select>
-            <i class="fas fa-chevron-down" style="color: #94a3b8; font-size: 0.8rem;"></i>
-          </div>
+      <div class="jwt-setup-group">
+        <label class="jwt-setup-label">Nombre de Variable (Key)</label>
+        <div class="jwt-input-wrapper">
+          <i class="fas fa-tag jwt-input-icon"></i>
+          <input type="text" [(ngModel)]="config.access.jwtVariableName" placeholder="Ej: token">
         </div>
+      </div>
 
-        <div class="jwt-setup-group" style="margin-bottom: 30px;">
-          <label class="jwt-setup-label">Nombre de Variable (Key)</label>
-          <div class="jwt-input-wrapper">
-            <i class="fas fa-tag jwt-input-icon"></i>
-            <input type="text" [(ngModel)]="config.access.jwtVariableName" placeholder="Nombre de la clave (ej: token)">
-          </div>
-        </div>
-
-        <div class="modal-actions-spread" style="padding: 0 30px 10px;">
-          <button class="btn-modal-save" (click)="confirmJwtSetup()" style="flex: 1.5;">Configurar y Activar</button>
-          <button class="btn-modal-cancel" (click)="showJwtSetupModal = false" style="flex: 1;">Luego</button>
-        </div>
+      <div class="sdc-modal-actions">
+        <button type="button" class="sdc-btn-emerald" (click)="confirmJwtSetup()">
+          <i class="fas fa-check"></i> Guardar Preferencia
+        </button>
+        <button type="button" class="sdc-btn-ghost" (click)="showJwtSetupModal = false">
+          Más tarde
+        </button>
       </div>
     </div>
   </div>

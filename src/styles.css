@@ -1020,3 +1020,329 @@ textarea {
     transform: translate(-50%, 0);
   }
 }
+
+/* =========================================================================
+   SDC UNIFIED FLUID MODAL SYSTEM (Soft Digital Effects & Controlled Ambient)
+   ========================================================================= */
+
+.sdc-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: hsla(222, 47%, 11%, 0.42);
+  backdrop-filter: blur(11px) saturate(135%);
+  -webkit-backdrop-filter: blur(11px) saturate(135%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 9900;
+  padding: 22px;
+  animation: sdcOverlayFade 0.25s ease forwards;
+}
+
+.sdc-modal-overlay.z-top {
+  z-index: 100000;
+}
+
+body.perf-low .sdc-modal-overlay {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: hsla(222, 47%, 11%, 0.72) !important;
+}
+
+.sdc-modal-card {
+  width: 100%;
+  max-width: 440px;
+  background: linear-gradient(180deg, hsla(0, 0%, 100%, 0.98) 0%, hsla(210, 33%, 99%, 0.96) 100%);
+  border: 1px solid hsla(214, 32%, 90%, 0.92);
+  border-radius: 22px;
+  padding: 36px 28px 25px;
+  position: relative;
+  overflow: visible;
+  text-align: center;
+  box-shadow:
+    0 28px 60px -14px hsla(222, 47%, 11%, 0.23),
+    0 10px 22px -8px hsla(222, 47%, 11%, 0.08),
+    inset 0 1px 0 hsla(0, 0%, 100%, 0.92);
+  animation: sdcCardSpring 0.33s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  box-sizing: border-box;
+}
+
+body.theme-oscuro .sdc-modal-card,
+body.theme-verde-mate .sdc-modal-card {
+  background: linear-gradient(180deg, hsla(222, 34%, 15%, 0.98) 0%, hsla(222, 36%, 12%, 0.98) 100%);
+  border-color: hsla(217, 24%, 26%, 0.85);
+  box-shadow:
+    0 30px 64px -12px hsla(222, 60%, 4%, 0.65),
+    inset 0 1px 0 hsla(0, 0%, 100%, 0.06);
+}
+
+.sdc-modal-orb {
+  position: relative;
+  width: 66px;
+  height: 66px;
+  margin: -66px auto 15px;
+  border-radius: 50%;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.55rem;
+  animation: sdcOrbFloat 3s ease-in-out infinite;
+}
+
+body.theme-oscuro .sdc-modal-orb,
+body.theme-verde-mate .sdc-modal-orb {
+  background: hsl(222, 34%, 16%);
+}
+
+.sdc-modal-orb.tone-info {
+  border: 4px solid hsl(210, 92%, 96%);
+  color: hsl(212, 86%, 52%);
+  box-shadow: 0 10px 22px hsla(212, 86%, 52%, 0.2);
+}
+
+.sdc-modal-orb.tone-emerald {
+  border: 4px solid hsl(152, 76%, 95%);
+  color: hsl(152, 64%, 40%);
+  box-shadow: 0 10px 22px hsla(152, 64%, 40%, 0.22);
+}
+
+.sdc-modal-orb.tone-amber {
+  border: 4px solid hsl(38, 94%, 95%);
+  color: hsl(34, 88%, 48%);
+  box-shadow: 0 10px 22px hsla(34, 88%, 48%, 0.2);
+}
+
+.sdc-modal-orb.tone-danger {
+  border: 4px solid hsl(0, 88%, 96%);
+  color: hsl(0, 76%, 54%);
+  box-shadow: 0 10px 22px hsla(0, 76%, 54%, 0.22);
+}
+
+.sdc-orb-ring {
+  position: absolute;
+  inset: -7px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  opacity: 0.32;
+  animation: sdcOrbPulse 2.3s ease-out infinite;
+  pointer-events: none;
+}
+
+.sdc-modal-close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: hsl(215, 18%, 62%);
+  font-size: 0.95rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.sdc-modal-close:hover {
+  background: hsla(215, 25%, 50%, 0.1);
+  color: hsl(215, 28%, 24%);
+}
+
+.sdc-modal-title {
+  margin: 0 0 8px;
+  font-size: 1.28rem;
+  font-weight: 700;
+  color: hsl(215, 30%, 17%);
+  letter-spacing: -0.01em;
+}
+
+body.theme-oscuro .sdc-modal-title,
+body.theme-verde-mate .sdc-modal-title {
+  color: hsl(210, 40%, 96%);
+}
+
+.sdc-modal-subtitle {
+  margin: 0 auto 16px;
+  font-size: 0.9rem;
+  color: hsl(215, 16%, 46%);
+  line-height: 1.5;
+  max-width: 380px;
+}
+
+.sdc-modal-subtitle.pre-line {
+  white-space: pre-wrap;
+}
+
+.sdc-modal-subtitle.is-error {
+  color: hsl(0, 70%, 48%);
+  font-weight: 600;
+}
+
+body.theme-oscuro .sdc-modal-subtitle,
+body.theme-verde-mate .sdc-modal-subtitle {
+  color: hsl(215, 18%, 70%);
+}
+
+.sdc-modal-summary {
+  background: hsl(210, 36%, 98%);
+  border: 1px solid hsl(214, 28%, 90%);
+  border-radius: 14px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  text-align: left;
+  margin-bottom: 18px;
+}
+
+body.theme-oscuro .sdc-modal-summary,
+body.theme-verde-mate .sdc-modal-summary {
+  background: hsla(220, 26%, 18%, 0.85);
+  border-color: hsla(217, 22%, 28%, 0.9);
+}
+
+.sdc-summary-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.82rem;
+}
+
+.sdc-summary-label {
+  color: hsl(215, 16%, 47%);
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sdc-summary-val {
+  color: hsl(215, 28%, 20%);
+  font-weight: 600;
+  text-align: right;
+}
+
+body.theme-oscuro .sdc-summary-val,
+body.theme-verde-mate .sdc-summary-val {
+  color: hsl(210, 36%, 92%);
+}
+
+.sdc-summary-code {
+  font-family: 'Fira Code', Consolas, monospace;
+  background: hsl(214, 28%, 92%);
+  color: hsl(215, 30%, 16%);
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+body.theme-oscuro .sdc-summary-code,
+body.theme-verde-mate .sdc-summary-code {
+  background: hsla(217, 28%, 26%, 0.9);
+  color: hsl(210, 36%, 94%);
+}
+
+.sdc-modal-progress-wrap {
+  width: 85%;
+  margin: 8px auto 14px;
+}
+
+.sdc-pin-box {
+  margin: 8px 0 18px;
+  display: flex;
+  justify-content: center;
+}
+
+.sdc-modal-actions {
+  display: flex;
+  gap: 11px;
+  margin-top: 18px;
+  width: 100%;
+}
+
+.sdc-btn-emerald,
+.sdc-btn-sky,
+.sdc-btn-danger,
+.sdc-btn-ghost {
+  flex: 1;
+  border: none;
+  border-radius: 12px;
+  padding: 11px 16px;
+  font-size: 0.89rem;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  transition: transform 0.18s ease, background-color 0.22s ease, box-shadow 0.22s ease, opacity 0.2s ease;
+}
+
+.sdc-btn-emerald {
+  background: hsl(152, 68%, 92%);
+  color: hsl(153, 72%, 26%);
+}
+
+.sdc-btn-emerald:hover:not(:disabled) {
+  background: hsl(152, 68%, 87%);
+  transform: translateY(-1px);
+  box-shadow: 0 8px 18px -10px hsla(152, 68%, 32%, 0.45);
+}
+
+.sdc-btn-sky {
+  background: hsl(210, 86%, 94%);
+  color: hsl(212, 80%, 34%);
+}
+
+.sdc-btn-sky:hover:not(:disabled) {
+  background: hsl(210, 86%, 89%);
+  transform: translateY(-1px);
+}
+
+.sdc-btn-danger {
+  background: hsl(0, 86%, 94%);
+  color: hsl(0, 74%, 44%);
+}
+
+.sdc-btn-danger:hover:not(:disabled) {
+  background: hsl(0, 86%, 89%);
+  transform: translateY(-1px);
+}
+
+.sdc-btn-ghost {
+  background: hsl(210, 32%, 95%);
+  color: hsl(215, 24%, 32%);
+}
+
+.sdc-btn-ghost:hover:not(:disabled) {
+  background: hsl(214, 28%, 90%);
+  transform: translateY(-1px);
+}
+
+@keyframes sdcOverlayFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes sdcCardSpring {
+  0% { opacity: 0; transform: translateY(16px) scale(0.95); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes sdcOrbPulse {
+  0% { transform: scale(0.92); opacity: 0.72; }
+  75% { transform: scale(1.22); opacity: 0; }
+  100% { transform: scale(1.22); opacity: 0; }
+}
+
+@keyframes sdcOrbFloat {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3px); }
+}
