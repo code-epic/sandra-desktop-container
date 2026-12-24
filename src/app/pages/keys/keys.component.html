@@ -257,20 +257,23 @@
         <span class="session-badge">
           <span class="dot"></span> Sesión desbloqueada
         </span>
-        <button class="keys-btn ghost" (click)="exportVault()" [disabled]="exportBusy !== null">
+        <button type="button" class="keys-circle-btn" [class.active]="activeTab === 'audit'" (click)="switchTab('audit')"
+          data-tooltip="Auditoría">
+          <i class="fas fa-clipboard-check"></i>
+        </button>
+        <button type="button" class="keys-circle-btn" (click)="exportVault()" [disabled]="exportBusy !== null"
+          data-tooltip="Exportar bóveda">
           <i class="fas fa-circle-notch fa-spin" *ngIf="exportBusy === 'vault'"></i>
           <i class="fas fa-file-export" *ngIf="exportBusy !== 'vault'"></i>
-          Exportar bóveda
         </button>
-        <button class="keys-btn ghost" (click)="exportSigningKey()" [disabled]="exportBusy !== null">
-          <i class="fas fa-circle-notch fa-spin" *ngIf="exportBusy === 'signing'"></i>
-          <i class="fas fa-signature" *ngIf="exportBusy !== 'signing'"></i>
-          Exportar llave de firma
+        <button type="button" class="keys-circle-btn" (click)="openTransferModal()"
+          data-tooltip="Transferir respaldo">
+          <i class="fas fa-hdd"></i>
         </button>
-        <button class="keys-btn danger" (click)="lockVault()" [disabled]="locking">
+        <button type="button" class="keys-circle-btn danger" (click)="lockVault()" [disabled]="locking"
+          data-tooltip="Bloquear bóveda">
           <i class="fas fa-circle-notch fa-spin" *ngIf="locking"></i>
           <i class="fas fa-lock" *ngIf="!locking"></i>
-          Bloquear
         </button>
       </div>
     </header>
@@ -282,15 +285,20 @@
         <span class="tab-count">{{ keys.length }}</span>
       </button>
       <button class="keys-tab" [class.active]="activeTab === 'files'" (click)="switchTab('files')">
-        <i class="fas fa-folder-open"></i> Archivos en Bóveda
+        <i class="fas fa-folder-open"></i> Archivos
         <span class="tab-count">{{ files.length }}</span>
       </button>
       <button class="keys-tab" [class.active]="activeTab === 'explorer'" (click)="switchTab('explorer')">
-        <i class="fas fa-shield-halved"></i> Explorador Protegido
+        <i class="fas fa-shield-alt"></i> Explorador
         <span class="tab-count" *ngIf="explorerEntries.length > 0">{{ explorerEntries.length }}</span>
       </button>
-      <button class="keys-tab" [class.active]="activeTab === 'audit'" (click)="switchTab('audit')">
-        <i class="fas fa-clipboard-check"></i> Auditoría
+      <button class="keys-tab" [class.active]="activeTab === 'recent'" (click)="switchTab('recent')">
+        <i class="fas fa-history"></i> Recientes
+        <span class="tab-count" *ngIf="recentEncryptedFiles.length > 0">{{ recentEncryptedFiles.length }}</span>
+      </button>
+      <button class="keys-tab" [class.active]="activeTab === 'external'" (click)="switchTab('external')">
+        <i class="fas fa-exchange-alt"></i> Llaves
+        <span class="tab-count" *ngIf="externalKeys.length > 0">{{ externalKeys.length }}</span>
       </button>
       <div class="tabs-spacer"></div>
       <span class="autolock-hint" title="Bloqueo automático por inactividad">
@@ -762,6 +770,13 @@
                     title="Enviar documento cifrado por correo al Área de Seguridad con resumen forense y advertencia militar">
                     <i class="fas fa-paper-plane"></i> Correo Seguridad
                   </button>
+                  <button
+                    class="icon-action danger"
+                    (click)="deleteExplorerFile(item.path, item.name)"
+                    [disabled]="explorerBusy"
+                    title="Eliminar archivo del disco">
+                    <i class="fas fa-trash-alt"></i>
+                  </button>
                 </ng-container>
 
                 <!-- Acciones para Archivos Estándar o con Cabecera Protegida -->
@@ -862,6 +877,176 @@
           <button class="keys-btn ghost" *ngIf="explorerPattern || explorerSelectors" (click)="clearExplorerFilters()">
             <i class="fas fa-eraser"></i> Limpiar filtros
           </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================== TAB DOCUMENTOS CIFRADOS RECIENTES ================== -->
+    <section class="keys-panel recent-panel" *ngIf="activeTab === 'recent'">
+      <div class="recent-encrypted-card">
+        <div class="recent-card-head">
+          <div class="recent-head-left">
+            <i class="fas fa-history"></i>
+            <div>
+              <h4>Documentos Cifrados Recientes (Lista Global)</h4>
+              <span>Agrupa todos los documentos cifrados de todos los directorios con sus rutas exactas.</span>
+            </div>
+          </div>
+          <div class="recent-transfer-bar">
+            <span class="salt-tag">{{ recentEncryptedFiles.length }} archivo(s)</span>
+            <button type="button" class="keys-btn ghost compact" (click)="loadRecentEncryptedFiles()" title="Actualizar lista">
+              <i class="fas fa-sync-alt"></i> Actualizar
+            </button>
+          </div>
+        </div>
+
+        <div class="recent-list-grid" *ngIf="recentEncryptedFiles.length > 0">
+          <div class="recent-file-row" *ngFor="let rf of recentEncryptedFiles">
+            <div class="recent-file-info">
+              <i class="fas fa-file-archive"></i>
+              <div class="recent-file-meta">
+                <strong>{{ rf.file_name }}</strong>
+                <div class="recent-tags-line">
+                  <span class="ext-key-tag">{{ rf.key_tag }}</span>
+                  <span class="salt-tag">{{ rf.salt_hint }}</span>
+                  <small [title]="rf.file_path">{{ rf.file_path }}</small>
+                </div>
+              </div>
+            </div>
+            <div class="recent-file-actions">
+              <button type="button" class="icon-action view" *ngIf="rf.exists" (click)="previewLocalExplorerFile(rf.file_path)" title="Vista previa descifrada">
+                <i class="fas fa-eye"></i>
+              </button>
+              <button type="button" class="icon-action" *ngIf="rf.exists" (click)="sendEncryptedToSecurityMail(rf.file_path, false)" title="Enviar por Correo Seguridad">
+                <i class="fas fa-paper-plane"></i>
+              </button>
+              <button type="button" class="icon-action danger" (click)="deleteExplorerFile(rf.file_path, rf.file_name)" title="Eliminar documento">
+                <i class="fas fa-trash-alt"></i>
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="recent-empty-hint" *ngIf="recentEncryptedFiles.length === 0">
+          Aún no has cifrado documentos recientes desde el Explorador.
+        </div>
+      </div>
+    </section>
+
+    <!-- ================== TAB BANCO DE LLAVES EXTERNAS ================== -->
+    <section class="keys-panel external-keys-panel" *ngIf="activeTab === 'external'">
+      <div class="external-keys-grid">
+        <!-- Exportar / Compartir mi llave -->
+        <div class="ext-key-card">
+          <div class="ext-card-head">
+            <i class="fas fa-share-nodes"></i>
+            <div>
+              <h4>Exportar Mi Llave de Cifrado (.sdrkey)</h4>
+              <span>Comparte esta llave con pares autorizados para que puedan descifrar tus documentos .sdr.</span>
+            </div>
+          </div>
+          <div class="ext-form-row">
+            <div class="keys-input">
+              <i class="fas fa-tag"></i>
+              <input type="text" [(ngModel)]="shareKeyLabel" placeholder="Marca / Área (ej: Bóveda Auditoría)" />
+            </div>
+            <button type="button" class="keys-btn primary" (click)="exportShareKey()">
+              <i class="fas fa-key"></i> Generar Llave
+            </button>
+            <button type="button" class="keys-btn ghost" (click)="exportSigningKey()" [disabled]="exportBusy !== null">
+              <i class="fas fa-circle-notch fa-spin" *ngIf="exportBusy === 'signing'"></i>
+              <i class="fas fa-signature" *ngIf="exportBusy !== 'signing'"></i>
+              Exportar llave de firma
+            </button>
+          </div>
+          <div class="ext-exported-box" *ngIf="exportedKeyBundle">
+            <div class="ext-tag-row">
+              <span class="ext-key-tag">{{ exportedKeyBundle.key_tag }}</span>
+              <div class="ext-tag-actions">
+                <button type="button" class="keys-btn ghost" (click)="copyShareKeyBundle()">
+                  <i class="fas fa-copy"></i> Copiar
+                </button>
+                <button type="button" class="keys-btn primary" (click)="downloadShareKeyFile()">
+                  <i class="fas fa-download"></i> Descargar .sdrkey
+                </button>
+              </div>
+            </div>
+            <pre class="ext-json-preview">{{ exportedKeyBundle.bundle_json }}</pre>
+          </div>
+        </div>
+
+        <!-- Cargar llave externa recibida -->
+        <div class="ext-key-card">
+          <div class="ext-card-head">
+            <i class="fas fa-file-import"></i>
+            <div>
+              <h4>Cargar Llave Externa (Par)</h4>
+              <span>Registra llaves recibidas con su marca para probar y descifrar documentos .sdr compartidos.</span>
+            </div>
+          </div>
+          <div class="ext-form-row">
+            <div class="keys-input">
+              <i class="fas fa-tag"></i>
+              <input type="text" [(ngModel)]="importKeyLabel" placeholder="Marca identificadora (ej: Par Contabilidad)" />
+            </div>
+            <label class="keys-btn ghost ext-upload-btn">
+              <i class="fas fa-upload"></i> Archivo .sdrkey
+              <input type="file" accept=".sdrkey,.json,.txt" class="ext-hidden-file" (change)="importExternalKeyFromFile($event)" />
+            </label>
+          </div>
+          <textarea class="ext-textarea" [(ngModel)]="importKeyPayload" rows="4"
+            placeholder='Pega aquí el paquete JSON (.sdrkey) o los 64 caracteres hexadecimales...'></textarea>
+          <div class="ext-form-actions">
+            <button type="button" class="keys-btn primary" (click)="importExternalKeyFromText()" [disabled]="externalKeysBusy">
+              <i class="fas fa-save"></i> Guardar en Banco de Llaves
+            </button>
+            <button type="button" class="keys-btn ghost" (click)="testDecryptWithExternalKey()" *ngIf="externalKeys.length > 0">
+              <i class="fas fa-vial"></i> Probar .sdr con Todo el Banco
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Lista de llaves cargadas -->
+      <div class="ext-bank-list-card">
+        <div class="keys-toolbar">
+          <span class="keys-counter">Banco de Llaves Externas ({{ externalKeys.length }} registradas)</span>
+          <span class="ext-match-pill" *ngIf="externalTestResult">
+            <i class="fas fa-check-circle"></i> Último match: {{ externalTestResult.filename }} → {{ externalTestResult.matched_label }} ({{ externalTestResult.matched_key_tag }})
+          </span>
+        </div>
+
+        <div class="keys-table-wrap" *ngIf="externalKeys.length > 0">
+          <table class="keys-table">
+            <thead>
+              <tr>
+                <th>Marca / Etiqueta</th>
+                <th>Huella (Key Tag)</th>
+                <th>Registrada</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let ek of externalKeys">
+                <td><strong>{{ ek.label }}</strong></td>
+                <td><code class="ext-key-tag">{{ ek.key_tag }}</code></td>
+                <td>{{ ek.created_at }}</td>
+                <td class="ext-row-actions">
+                  <button type="button" class="keys-btn ghost" (click)="testDecryptWithExternalKey(ek.id)" title="Probar descifrado de un archivo .sdr con esta llave">
+                    <i class="fas fa-unlock-alt"></i> Probar .sdr
+                  </button>
+                  <button type="button" class="keys-btn ghost danger" (click)="deleteExternalKey(ek.id)" title="Eliminar llave">
+                    <i class="fas fa-trash"></i>
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="keys-empty" *ngIf="externalKeys.length === 0">
+          <i class="fas fa-key"></i>
+          <h3>Sin llaves externas cargadas</h3>
+          <p>Carga una llave compartida por un par para descifrar documentos .sdr firmados por otra bóveda.</p>
         </div>
       </div>
     </section>
@@ -1272,6 +1457,14 @@
             <span>Una vez completado y verificado el cifrado, borra el documento o carpeta anterior sin cifrar del disco.</span>
           </div>
         </button>
+
+        <label class="crypto-vault-copy-opt" *ngIf="cryptoPrompt.kind === 'encrypt-single' && !cryptoPrompt.targetItem?.is_dir">
+          <input type="checkbox" [(ngModel)]="cryptoPrompt.saveToVaultFiles" />
+          <span>
+            <strong>Enviar también al tab Archivos de la Bóveda</strong>
+            <small>Recomendado para archivos con rutinas, claves o procedimientos.</small>
+          </span>
+        </label>
       </div>
 
       <!-- Opciones al DESENCRIPTAR: ¿Eliminar o conservar el contenedor cifrado original (.sdr / .sdrpack)? -->
@@ -1712,6 +1905,100 @@
       Contenido descifrado únicamente en memoria. No se escribió a disco al
       visualizar.
     </footer>
+  </div>
+
+  <!-- ================== MODAL TRANSFERENCIA A UNIDAD EXTERNA (.SSV) ================== -->
+  <div class="sdc-modal-overlay z-top" *ngIf="transferModal.show" (click)="closeTransferModal()">
+    <div class="sdc-modal-card sdc-transfer-card" (click)="$event.stopPropagation()">
+      <button type="button" class="sdc-modal-close" (click)="closeTransferModal()" title="Cerrar">
+        <i class="fas fa-times"></i>
+      </button>
+
+      <div class="sdc-modal-orb tone-emerald">
+        <span class="sdc-orb-ring"></span>
+        <i class="fas fa-hdd"></i>
+      </div>
+
+      <h3 class="sdc-modal-title">Transferir Respaldo a Unidad</h3>
+      <p class="sdc-modal-subtitle">
+        Copia BD, llaves, archivos de bóveda, <code>.sdr</code> y llaves externas en carpetas separadas dentro de <code>sandra_security_vault/ssv_fecha/</code> sin recomprimir ni recifrar.
+      </p>
+
+      <div class="transfer-includes-grid">
+        <span><i class="fas fa-database"></i> bd/</span>
+        <span><i class="fas fa-file-archive"></i> documentos_cifrados/ ({{ recentEncryptedFiles.length }})</span>
+        <span><i class="fas fa-key"></i> keys/</span>
+        <span><i class="fas fa-folder-open"></i> archivos_boveda/</span>
+        <span><i class="fas fa-exchange-alt"></i> llaves_externas/</span>
+      </div>
+
+      <div class="transfer-modal-form">
+        <div class="keys-field">
+          <label>Unidad o carpeta de destino</label>
+          <div class="transfer-dest-row">
+            <div class="keys-input transfer-dest-input">
+              <i class="fas fa-folder-open"></i>
+              <input type="text" [(ngModel)]="transferModal.destDir"
+                placeholder="Selecciona una unidad o carpeta..."
+                readonly />
+            </div>
+            <button type="button" class="keys-btn ghost transfer-browse-btn" (click)="pickTransferFolder()">
+              <i class="fas fa-folder-open"></i> Explorar
+            </button>
+          </div>
+        </div>
+
+        <label class="recent-opt-check danger-opt">
+          <input type="checkbox" [(ngModel)]="transferModal.deleteSource" />
+          <span>Mover documentos .sdr (borrar del origen tras verificar el respaldo)</span>
+        </label>
+
+        <div class="keys-field">
+          <label>Confirmar Clave de Bóveda</label>
+          <div class="keys-input">
+            <i class="fas fa-lock"></i>
+            <input [type]="transferModal.showPass ? 'text' : 'password'"
+              [(ngModel)]="transferModal.passkey"
+              placeholder="Ingresa tu clave maestra para autorizar..."
+              (keyup.enter)="executeTransferModal()" />
+            <button type="button" class="keys-eye-btn" (click)="transferModal.showPass = !transferModal.showPass"
+              [title]="transferModal.showPass ? 'Ocultar clave' : 'Ver clave'">
+              <i class="fas" [class.fa-eye]="!transferModal.showPass" [class.fa-eye-slash]="transferModal.showPass"></i>
+            </button>
+          </div>
+        </div>
+
+        <div class="keys-inline-error" *ngIf="transferModal.error">
+          <i class="fas fa-exclamation-triangle"></i> {{ transferModal.error }}
+        </div>
+      </div>
+
+      <div class="sdc-modal-actions">
+        <button type="button" class="sdc-btn-emerald" (click)="executeTransferModal()" [disabled]="isTransferring">
+          <i class="fas" [class.fa-hdd]="!isTransferring" [class.fa-spinner]="isTransferring" [class.fa-spin]="isTransferring"></i>
+          {{ isTransferring ? 'Transfiriendo...' : 'Transferir Respaldo' }}
+        </button>
+        <button type="button" class="sdc-btn-ghost" (click)="closeTransferModal()">Cancelar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================== OVERLAY DE PROGRESO DE TRANSFERENCIA ================== -->
+  <div class="fullscreen-sending-overlay-v22" *ngIf="isTransferring">
+    <div class="overlay-content-v22">
+      <div class="spinner-container-v22">
+        <div class="scanner-ring-v22"></div>
+        <i class="fas fa-hdd main-icon-v22"></i>
+      </div>
+      <h2 class="sending-title-v22">Transfiriendo Respaldo</h2>
+      <p class="sending-status-v22">
+        <span>{{ transferStatusMessage }}</span>
+      </p>
+      <div class="progress-container-v22">
+        <div class="progress-bar-v22" [style.width.%]="transferProgress"></div>
+      </div>
+      <span class="progress-label-v22">{{ transferProgress }}% de transferencia completada</span>
+    </div>
   </div>
 
   <!-- ================== TOAST LOCAL ================== -->

@@ -1,4 +1,4 @@
-import { Component, OnInit, OnChanges, SimpleChanges, Input, ViewChild, ElementRef } from '@angular/core';
+import { Component, OnInit, OnChanges, SimpleChanges, Input, ViewChild, ElementRef, ChangeDetectorRef } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ModalService } from '../../core/services/modal.service';
@@ -20,6 +20,12 @@ import { DataStreamService } from '../../core/services/data-stream.service';
 import { readFile } from '@tauri-apps/plugin-fs';
 import { MAIL_TEMPLATES, TemplateData } from './templates/mail-templates';
 import { SnapService } from '../../core/services/snap.service';
+import { MailFormatService, BodyFormat } from '../../core/services/mail-format.service';
+import { MailGuardService, GuardCheck, GuardReport } from '../../core/services/mail-guard.service';
+import { MailAuditService } from '../../core/services/mail-audit.service';
+import { ContactsService } from '../../core/services/contacts.service';
+import { MailDraftService } from '../../core/services/mail-draft.service';
+import { AudioService } from '../../core/services/audio.service';
 
 // Interfaz para la configuración de acceso
 interface SdcConfig {
@@ -115,6 +121,9 @@ export class SecurityComponent implements OnInit, OnChanges {
   editorCharCount = 0;
   readonly MAX_EDITOR_CHARS = 10000;
   showSendConfirmModal = false;
+  sendSdrMode: 'keep_encrypted' | 'decrypt_before_send' = 'keep_encrypted';
+  includeSdrKeyInMailJson = true;
+  private exportedMailKeyInfo: { key_tag: string; dek_hex: string } | null = null;
   showSecureVaultModal = false;
   vaultFilter: 'DOCS' | 'SSE' | 'RECENT' = 'DOCS';
   viewerActiveTab: 'global' | 'mailbox' = 'global';
@@ -137,6 +146,253 @@ export class SecurityComponent implements OnInit, OnChanges {
   // Rich Text Editor Content (Hidden Model)
   editorContent = '';
   editorInitialContent = ''; // Separate variable for initial load to avoid cursor jump binding loop
+
+  // Fase B: compositor multiformato, validación, cuarentena y auditoría
+  editorMode: 'html' | 'md' | 'json' | 'code' = 'html';
+  formatSource = '';
+  codeLang = 'text';
+  showValidationPanel = false;
+  validationChecks: GuardCheck[] = [];
+  validationBlocks: GuardCheck[] = [];
+  validationWarnings: GuardCheck[] = [];
+  isScanningAttachment = false;
+  showAuditTimeline = false;
+  auditTimeline: any[] = [];
+  auditLoading = false;
+  readerContactsOpen = false;
+
+  get currentUserLogin(): string {
+    return (this.securityService.getCurrentUserLogin() || this.authorProfile?.usuario || 'default').toLowerCase();
+  }
+
+  get connectionHash(): string {
+    return this.activeConnection?.hash || '';
+  }
+
+  get mailBodyFormat(): 'html' | 'md' | 'json' | 'code' {
+    const env = this.parsedContent?.message_envelope;
+    const fmt = env?.body_format;
+    return (fmt === 'md' || fmt === 'json' || fmt === 'code') ? fmt : 'html';
+  }
+
+  get mailBodySource(): string {
+    const env = this.parsedContent?.message_envelope;
+    return typeof env?.body_source === 'string' ? env.body_source : '';
+  }
+
+  get hasValidationIssues(): boolean {
+    return this.validationBlocks.length > 0 || this.validationWarnings.length > 0;
+  }
+
+  countDirection(dir: 'inbox' | 'outbox' | 'notifications'): number {
+    return this.messages.filter(m => {
+      const mDir = m.direction || 'inbox';
+      const isNotification = (m.author || '').includes('HSF Ticket Seguro') || (m.author || '') === 'Ejecución de Función';
+      if (dir === 'notifications') return isNotification;
+      if (dir === 'inbox') return mDir === 'inbox' && !isNotification;
+      return mDir === 'outbox';
+    }).length;
+  }
+
+  get unreadCount(): number {
+    return this.messages.filter(m => {
+      const mDir = m.direction || 'inbox';
+      const isNotification = (m.author || '').includes('HSF Ticket Seguro') || (m.author || '') === 'Ejecución de Función';
+      return mDir === 'inbox' && !isNotification && (!m.is_read || !m.status || m.status === 'Pending');
+    }).length;
+  }
+
+  get mailContacts(): any[] {
+    const map = new Map<string, any>();
+    const cs = this.contactsService.getAll(this.connectionHash, this.currentUserLogin, this.activeConnection?.id) || [];
+    for (const c of cs) {
+      const key = (c.usuario || c.correo || c.nombre || '').toLowerCase();
+      if (!key) continue;
+      map.set(key, {
+        nombre: c.nombre || key, usuario: c.usuario || key, correo: c.correo || `${c.usuario || key}@${this.authorProfile?.sistema || 'app'}`,
+        cargo: c.cargo || '', favorite: c.favorite, online: c.online || this.contactsService.isOnline(c.usuario || key)
+      });
+    }
+    for (const c of (this.contacts || [])) {
+      const key = (c.usuario || c.login || c.correo || c.nombre || '').toLowerCase();
+      if (!key) continue;
+      const prev = map.get(key) || {};
+      map.set(key, {
+        ...prev,
+        nombre: c.nombre || c.name || prev.nombre || key,
+        usuario: c.usuario || c.login || prev.usuario || key,
+        correo: c.correo || c.email || prev.correo || `${c.usuario || c.login || key}@${this.authorProfile?.sistema || 'app'}`,
+        cargo: c.cargo || c.profile || prev.cargo || '',
+        favorite: c.favorite ?? prev.favorite, online: c.online ?? prev.online
+      });
+    }
+    return Array.from(map.values()).sort((a, b) => (b.favorite ? 1 : 0) - (a.favorite ? 1 : 0) || (a.nombre || '').localeCompare(b.nombre || ''));
+  }
+
+  addContactToCompose(c: any) {
+    if (!this.isComposing) this.startCompose();
+    const label = c?.correo || c?.usuario;
+    if (!label) return;
+    if (!this.newMessage.selectedRecipients.includes(label)) {
+      this.newMessage.selectedRecipients.push(label);
+      this.saveDraft();
+    }
+  }
+
+  get readerAuditGuid(): string {
+    return this.getMessageGuid(this.selectedMessage?.content || '') || this.selectedMessage?.sid || '';
+  }
+
+  private audit(action: string, guid: string | null, details?: any) {
+    this.mailAudit.record(action, {
+      guid: guid ? String(guid) : null,
+      userLogin: this.currentUserLogin,
+      connectionHash: this.connectionHash || null,
+      details
+    });
+  }
+
+  setEditorMode(mode: 'html' | 'md' | 'json' | 'code') {
+    if (mode === this.editorMode) return;
+    const prev = this.editorMode;
+    if (prev === 'html') {
+      if (!this.formatSource.trim()) {
+        const plain = (this.editorContent || '').replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|li|h[1-6])>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').trim();
+        this.formatSource = plain;
+      }
+    } else if (mode === 'html') {
+      const html = this.mailFormat.flattenToHtml(prev as BodyFormat, this.formatSource);
+      this.editorContent = html;
+      this.editorInitialContent = html;
+      setTimeout(() => {
+        if (this.editorElement?.nativeElement) this.editorElement.nativeElement.innerHTML = html;
+      }, 40);
+    }
+    this.editorMode = mode;
+    if (mode !== 'html' && !this.previewHtml()) {
+      this.syncSourceToCanonical();
+    }
+    this.saveDraft();
+  }
+
+  syncSourceToCanonical(): void {
+    if (this.editorMode === 'html') return;
+    const html = this.mailFormat.flattenToHtml(this.editorMode as BodyFormat, this.formatSource);
+    this.editorContent = html;
+  }
+
+  onFormatSourceInput() {
+    this.syncSourceToCanonical();
+    const plain = this.formatSource || '';
+    this.editorCharCount = plain.length;
+    this.saveDraft();
+  }
+
+  previewHtml(): string {
+    if (this.editorMode === 'html') return this.mailFormat.sanitizeLegacyHtml(this.editorContent);
+    try {
+      return this.mailFormat.flattenToHtml(this.editorMode as BodyFormat, this.formatSource);
+    } catch { return ''; }
+  }
+
+  getFormatPreviewTrusted() {
+    return this.sanitizer.bypassSecurityTrustHtml(this.previewHtml());
+  }
+
+  onComposePaste(event: ClipboardEvent) {
+    if (this.editorMode !== 'html') return;
+    const text = event.clipboardData?.getData('text/plain') || '';
+    if (!text || text.trim().length < 12) return;
+    const detected = this.mailFormat.detectClipboardFormat(text);
+    if (detected === 'html' || detected === 'plain') return;
+    const editorEmpty = !(this.editorElement?.nativeElement?.innerText || '').trim();
+    if (!editorEmpty) return;
+    event.preventDefault();
+    this.formatSource = text.trim();
+    this.editorMode = detected as 'md' | 'json' | 'code';
+    this.onFormatSourceInput();
+    this.snapService.show(`Contenido detectado como ${detected.toUpperCase()} y convertido`, undefined, 'info');
+  }
+
+  async runAttachmentGuard(att: any): Promise<GuardReport | null> {
+    if (!att?.path) return null;
+    if (att.guard) return att.guard as GuardReport;
+    this.isScanningAttachment = true;
+    try {
+      const sizeBytes = typeof att.size === 'number' ? att.size : undefined;
+      const report = await this.mailGuard.validateAttachment(att.path, att.name, sizeBytes);
+      att.guard = report;
+      att.sha256 = report.meta?.sha256 || att.sha256 || null;
+      att.blocked = report.blocks.length > 0;
+      if (report.blocks.length > 0) {
+        this.audioService.playSound('validation_error');
+        this.showTopRightToast('Adjunto bloqueado', `${att.name}: ${report.blocks[0].message}`, 'error');
+      } else if (report.warnings.length > 0) {
+        this.showTopRightToast('Advertencia en adjunto', `${att.name}: ${report.warnings[0].message}`, 'warning');
+      } else if (report.meta?.sealVerified) {
+        this.audioService.playSound('seal_verified');
+      }
+      return report;
+    } catch (e) {
+      console.warn('[MailGuard] Error validando adjunto', e);
+      return null;
+    } finally {
+      this.isScanningAttachment = false;
+    }
+  }
+
+  renderMessageBody(rawBody?: string) {
+    const env = this.parsedContent?.message_envelope;
+    const fmt = this.mailBodyFormat;
+    if (fmt !== 'html' && this.mailBodySource) {
+      return this.sanitizer.bypassSecurityTrustHtml(this.mailFormat.flattenToHtml(fmt, this.mailBodySource));
+    }
+    const body = rawBody || env?.body || this.parsedContent?.payload?.body_content || env?.body_source || '';
+    return this.sanitizer.bypassSecurityTrustHtml(this.mailFormat.sanitizeLegacyHtml(body));
+  }
+
+  async loadAuditTimeline(guid?: string | null) {
+    const targetGuid = guid || this.getMessageGuid(this.selectedMessage?.content || '') || this.selectedMessage?.sid || null;
+    if (!targetGuid) { this.auditTimeline = []; return; }
+    this.auditLoading = true;
+    try {
+      this.auditTimeline = await this.mailAudit.list({ guid: targetGuid, userLogin: this.currentUserLogin, limit: 100 });
+    } finally {
+      this.auditLoading = false;
+    }
+  }
+
+  async toggleAuditTimeline() {
+    this.showAuditTimeline = !this.showAuditTimeline;
+    if (this.showAuditTimeline) await this.loadAuditTimeline();
+  }
+
+  translateAuditAction(action: string): string {
+    const map: Record<string, string> = {
+      SEND: 'Envío seguro', RECEIVE: 'Recepción', READ: 'Lectura',
+      THREAT_DETECTED: 'Amenaza detectada', QUARANTINE: 'Cuarentena',
+      RELEASE_QUARANTINE: 'Liberado de cuarentena', VALIDATION: 'Validación pre-envío',
+      WORKFLOW_DECISION: 'Decisión de flujo', SEAL_VERIFIED: 'Sello verificado',
+      SEAL_FAILED: 'Sello inválido', DOWNLOAD: 'Descarga de adjunto'
+    };
+    return map[action] || action;
+  }
+
+  getQuarantineAttachments(): any[] {
+    const env = this.parsedContent?.message_envelope;
+    return env?.attachments || this.parsedContent?.payload?.documents || this.selectedMessage?.attachments || [];
+  }
+
+  async releaseQuarantine(msg: MailboxMessage) {
+    if (!msg?.sid) return;
+    await this.securityService.setMailboxQuarantine(msg.sid, this.currentUserLogin, false);
+    msg.quarantined = false;
+    this.parsedContent = this.parsedContent ? { ...this.parsedContent } : this.parsedContent;
+    this.audit('RELEASE_QUARANTINE', this.getMessageGuid(msg.content) || msg.sid, { user: this.currentUserLogin });
+    this.audioService.playSound('seal_verified');
+    this.snapService.show('Mensaje liberado de cuarentena', undefined, 'success');
+    await this.loadMessages();
+  }
 
   get filteredSecureDocs() {
     let list = this.history;
@@ -295,6 +551,7 @@ export class SecurityComponent implements OnInit, OnChanges {
   };
 
   onEditorInput(html: string) {
+    if (this.editorMode !== 'html') return;
     this.editorContent = html;
     // Strip HTML tags for accurate character counting
     const plainText = html.replace(/<[^>]*>/g, '');
@@ -484,7 +741,14 @@ export class SecurityComponent implements OnInit, OnChanges {
     private fileService: FileService,
     private sdcService: SdcService,
     private sanitizer: DomSanitizer,
-    private snapService: SnapService
+    private snapService: SnapService,
+    public mailFormat: MailFormatService,
+    public mailGuard: MailGuardService,
+    public mailAudit: MailAuditService,
+    public contactsService: ContactsService,
+    private mailDraft: MailDraftService,
+    private audioService: AudioService,
+    private cdr: ChangeDetectorRef
   ) { }
 
   async ngOnInit() {
@@ -648,10 +912,20 @@ export class SecurityComponent implements OnInit, OnChanges {
   saveDraft() {
     const draft = {
       newMessage: this.newMessage,
-      editorContent: this.editorContent
+      editorContent: this.editorContent,
+      editorMode: this.editorMode,
+      formatSource: this.formatSource
     };
     localStorage.setItem('sandra_security_draft', JSON.stringify(draft));
+    if (this.isComposing && (this.newMessage.sid || this.editorContent || this.formatSource)) {
+      clearTimeout(this.draftSaveTimer);
+      this.draftSaveTimer = setTimeout(() => {
+        this.mailDraft.save(this.currentUserLogin, this.connectionHash, this.newMessage.sid || '', draft, this.editorMode);
+      }, 900);
+    }
   }
+
+  private draftSaveTimer: any = null;
 
   loadDraft() {
     const draftStr = localStorage.getItem('sandra_security_draft');
@@ -667,7 +941,12 @@ export class SecurityComponent implements OnInit, OnChanges {
         };
         this.editorContent = draft.editorContent || '';
         this.editorInitialContent = this.editorContent;
-        const plainText = this.editorContent.replace(/<[^>]*>/g, '');
+        this.editorMode = (draft.editorMode === 'md' || draft.editorMode === 'json' || draft.editorMode === 'code') ? draft.editorMode : 'html';
+        this.formatSource = draft.formatSource || '';
+        if (this.editorMode !== 'html' && this.formatSource && !this.editorContent) {
+          this.syncSourceToCanonical();
+        }
+        const plainText = (this.editorMode === 'html' ? this.editorContent : this.formatSource).replace(/<[^>]*>/g, '');
         this.editorCharCount = plainText.length;
         if (this.newMessage.sid || this.newMessage.content || this.editorContent || (this.newMessage.attachments && this.newMessage.attachments.length > 0)) {
           this.activeTab = 'mailbox';
@@ -687,6 +966,7 @@ export class SecurityComponent implements OnInit, OnChanges {
 
   clearDraft() {
     localStorage.removeItem('sandra_security_draft');
+    this.mailDraft.clearLocal();
   }
 
   async loadHistory() {
@@ -805,6 +1085,18 @@ export class SecurityComponent implements OnInit, OnChanges {
         console.warn("No se pudo marcar como leído automáticamente:", e);
       }
     }
+    if (msg.id != null) {
+      try {
+        await this.securityService.setMailboxRead(msg.id, this.currentUserLogin);
+        msg.is_read = true;
+      } catch (e) {
+        console.warn("set_mailbox_read falló:", e);
+      }
+    }
+    this.showAuditTimeline = false;
+    this.auditTimeline = [];
+    this.audit('READ', this.getMessageGuid(msg.content) || msg.sid, { sid: msg.sid, status: msg.status });
+    this.loadAuditTimeline(this.getMessageGuid(msg.content) || msg.sid);
   }
 
   setTab(tab: any) {
@@ -952,6 +1244,12 @@ export class SecurityComponent implements OnInit, OnChanges {
     };
     this.editorContent = '';
     this.editorInitialContent = ''; // Clear initial content
+    this.editorMode = 'html';
+    this.formatSource = '';
+    this.validationChecks = [];
+    this.validationBlocks = [];
+    this.validationWarnings = [];
+    this.showValidationPanel = false;
     this.sendProgress = 0;
     this.isSending = false;
     this.nuevoWorkflowTipo = ''; // Resetear estado de workflow
@@ -1111,19 +1409,154 @@ export class SecurityComponent implements OnInit, OnChanges {
   }
 
   // --- Send Logic ---
-  requestSend() {
+  async requestSend() {
     if (!this.newMessage.sid || this.newMessage.selectedRecipients.length === 0) return;
+    const ok = await this.validateBeforeSend();
+    if (!ok) return;
     this.showSendConfirmModal = true;
+  }
+
+  async validateBeforeSend(): Promise<boolean> {
+    const checks: GuardCheck[] = [];
+    const blocks: GuardCheck[] = [];
+    const warnings: GuardCheck[] = [];
+    const add = (c: GuardCheck) => {
+      checks.push(c);
+      if (c.kind === 'block') blocks.push(c);
+      if (c.kind === 'warn') warnings.push(c);
+    };
+
+    if (!this.newMessage.sid || !this.newMessage.sid.trim()) {
+      add({ kind: 'block', code: 'SUBJECT_REQUIRED', message: 'El asunto es obligatorio.' });
+    } else {
+      add({ kind: 'ok', code: 'SUBJECT', message: 'Asunto definido.' });
+    }
+
+    if (!this.newMessage.selectedRecipients.length) {
+      add({ kind: 'block', code: 'RECIPIENTS_REQUIRED', message: 'Debe indicar al menos un destinatario.' });
+    } else {
+      const unknown = this.newMessage.selectedRecipients.filter((r: any) => {
+        const raw = typeof r === 'string' ? r : r?.email || r?.detail || '';
+        if (!raw) return false;
+        if (raw.startsWith('[PERFIL]')) return false;
+        const found = this.contactsService.resolve(this.connectionHash, this.currentUserLogin, raw, this.activeConnection?.id);
+        return !found;
+      });
+      if (unknown.length > 0) {
+        add({ kind: 'warn', code: 'RECIPIENT_UNKNOWN', message: `Destinatarios fuera de la agenda: ${unknown.length}.`, detail: unknown });
+      } else {
+        add({ kind: 'ok', code: 'RECIPIENTS', message: 'Destinatarios reconocidos en la agenda.' });
+      }
+    }
+
+    if (this.editorMode === 'json') {
+      const v = this.mailFormat.validateJson(this.formatSource || '');
+      if (!v.ok) add({ kind: 'block', code: 'JSON_INVALID', message: 'El cuerpo JSON no es válido.', detail: v.error });
+      else add({ kind: 'ok', code: 'JSON_VALID', message: 'JSON válido.' });
+    }
+
+    const bodyText = this.editorMode === 'html'
+      ? (this.editorContent || '').replace(/<[^>]+>/g, '')
+      : (this.formatSource || '');
+    if (!bodyText.trim()) {
+      add({ kind: 'warn', code: 'BODY_EMPTY', message: 'El cuerpo del mensaje está vacío.' });
+    } else {
+      add({ kind: 'ok', code: 'BODY', message: 'Cuerpo con contenido.' });
+    }
+    if (this.editorCharCount > this.MAX_EDITOR_CHARS) {
+      add({ kind: 'warn', code: 'BODY_TOO_LONG', message: 'El cuerpo supera el límite recomendado de caracteres.' });
+    }
+
+    for (const att of this.newMessage.attachments || []) {
+      if (att.source === 'LOCAL' && att.path) {
+        const report = await this.runAttachmentGuard(att);
+        if (report) {
+          for (const c of report.checks) add({ ...c, code: `ATT:${att.name}:${c.code}`, message: `${att.name}: ${c.message}` });
+        }
+      } else if (att.guard) {
+        for (const c of (att.guard.checks || [])) add({ ...c, code: `ATT:${att.name}:${c.code}`, message: `${att.name}: ${c.message}` });
+      }
+    }
+
+    this.validationChecks = checks;
+    this.validationBlocks = blocks;
+    this.validationWarnings = warnings;
+
+    if (blocks.length > 0) {
+      this.showValidationPanel = true;
+      this.audioService.playSound('validation_error');
+      this.audit('VALIDATION', null, { result: 'BLOCKED', blocks: blocks.map(b => b.code), warnings: warnings.map(w => w.code) });
+      return false;
+    }
+    if (warnings.length > 0) {
+      this.showValidationPanel = true;
+      this.audit('VALIDATION', null, { result: 'WARN', warnings: warnings.map(w => w.code) });
+    }
+    return true;
   }
 
   cancelSend() {
     this.showSendConfirmModal = false;
   }
 
+  get hasSdrAttachments(): boolean {
+    return (this.newMessage.attachments || []).some((att: any) => {
+      const n = (att?.name || '').toLowerCase().replace(/\.zst$/i, '');
+      const ext = (att?.extension || att?.type || '').toLowerCase();
+      return ext === 'sdr' || ext === 'sdrpack' || n.endsWith('.sdr') || n.endsWith('.sdrpack');
+    });
+  }
+
   async confirmSend() {
     this.showSendConfirmModal = false;
     this.isSending = true;
     this.sendProgress = 0;
+    this.exportedMailKeyInfo = null;
+
+    if (this.hasSdrAttachments) {
+      if (this.sendSdrMode === 'decrypt_before_send') {
+        this.sendingStatusMessage = 'Descifrando adjuntos .SDR antes de enviar...';
+        for (const att of this.newMessage.attachments || []) {
+          const cleanN = (att?.name || '').toLowerCase().replace(/\.zst$/i, '');
+          if (cleanN.endsWith('.sdr') || cleanN.endsWith('.sdrpack')) {
+            try {
+              const res: any = await invoke('keys_explorer_unprotect', {
+                targetPath: att.path,
+                wipeEncrypted: false,
+                verifyOnly: false,
+              });
+              if (res?.restored_path) {
+                att.path = res.restored_path;
+                att.name = res.restored_path.split(/[\\/]/).pop() || cleanN.replace(/\.(sdr|sdrpack)$/i, '');
+                const newExt = att.name.split('.').pop()?.toUpperCase() || 'FILE';
+                att.extension = newExt;
+                att.type = newExt;
+                att.status = 'PENDING';
+              }
+            } catch (e: any) {
+              this.isSending = false;
+              this.showTopRightToast(
+                'No se pudo descifrar para envío',
+                `${att.name}: abre la Bóveda antes o envía conservando el cifrado .SDR. (${e?.message || e})`,
+                'error',
+              );
+              return;
+            }
+          }
+        }
+      } else if (this.includeSdrKeyInMailJson) {
+        try {
+          const k: any = await invoke('keys_export_share_key', {
+            label: this.authorProfile?.usuario || 'Sandra',
+          });
+          if (k?.key_tag) {
+            this.exportedMailKeyInfo = { key_tag: k.key_tag, dek_hex: k.dek_hex || '' };
+          }
+        } catch {
+          // Si la bóveda está cerrada, se envía sin adjuntar dek_hex
+        }
+      }
+    }
 
     // 1. Process Pending Uploads
     const pendingAttachments = this.newMessage.attachments.filter(a => a.status === 'PENDING' || a.status === 'ERROR');
@@ -1147,14 +1580,15 @@ export class SecurityComponent implements OnInit, OnChanges {
           console.error(`Failed to upload ${att.name}`, e);
           this.isSending = false;
 
-          const errorMsg = e.message || String(e);
+          const errorMsg = e?.message || String(e);
+          att.errorDetail = errorMsg;
           if (errorMsg.includes('403') || errorMsg.includes('token')) {
             this.errorMessage = 'Su sesión ha expirado. Por favor, re-valide sus credenciales para continuar con el envío seguro.';
             this.reauthUsername = this.activeConnection?.username || '';
             this.showReauthModal = true;
+            this.showTopRightToast('Sesión expirada', 'Re-valida tus credenciales para continuar el envío.', 'warning');
           } else {
-            this.errorMessage = `Error subiendo ${att.name}. Por favor intente de nuevo.`;
-            this.showErrorModal = true;
+            this.showTopRightToast(`Error subiendo ${att.name}`, errorMsg, 'error');
           }
           return;
         }
@@ -1292,12 +1726,19 @@ export class SecurityComponent implements OnInit, OnChanges {
               resolve();
             } else if (event.state === 'ERROR') {
               att.status = 'ERROR';
-              reject(new Error('Upload failed'));
+              const detail =
+                typeof event.body === 'string'
+                  ? event.body
+                  : event.body?.message || event.body?.error || JSON.stringify(event.body || 'Error de transferencia');
+              att.errorDetail = detail;
+              reject(new Error(detail));
             }
           },
           error: (err) => {
             att.status = 'ERROR';
-            reject(err);
+            const detail = err?.message || String(err || 'Error de red');
+            att.errorDetail = detail;
+            reject(new Error(detail));
           }
         });
       } catch (e) {
@@ -1330,66 +1771,18 @@ export class SecurityComponent implements OnInit, OnChanges {
         const totalLines = lines.length;
         if (totalLines === 0) continue;
 
-        // Limpiar el nombre del archivo para quitar extensiones de compresión del servidor
         const cleanFileName = att.name.replace(/\.zst$|\.gz$|\.zip$/i, '');
-        let detailsHtml = '';
-        let sumsHtml = '';
-
-        if (ext === 'CSV') {
-          const firstLine = lines[0];
-          const commaCount = (firstLine.match(/,/g) || []).length;
-          const semiCount = (firstLine.match(/;/g) || []).length;
-          const delimiter = semiCount > commaCount ? ';' : ',';
-
-          const headers = lines[0].split(delimiter).map(h => h.trim().replace(/^["']|["']$/g, ''));
-          const numCols = headers.length;
-          const totalRecords = totalLines - 1;
-
-          if (totalRecords > 0) {
-            const excludedKeywords = ['cedula', 'cuenta', 'hijo', 'tipo', 'estatus', 'situacion', 'id', 'codigo', 'cod', 'u_'];
-            const columnSums: number[] = new Array(numCols).fill(0);
-            const isNumericCol: boolean[] = new Array(numCols).fill(true);
-
-            const maxAnalysisLines = Math.min(lines.length, 5000);
-            for (let i = 1; i < maxAnalysisLines; i++) {
-              const cells = lines[i].split(delimiter);
-              if (!cells || cells.length === 0) continue;
-              for (let j = 0; j < numCols; j++) {
-                if (j >= cells.length) continue;
-                const headerLower = (headers[j] || '').toLowerCase();
-                if (excludedKeywords.some(key => headerLower.includes(key))) { isNumericCol[j] = false; continue; }
-
-                const val = cells[j].trim().replace(/[$.'" ]/g, '').replace(',', '.');
-                const num = parseFloat(val);
-                if (!isNaN(num)) { columnSums[j] += num; } else if (val.length > 0) { isNumericCol[j] = false; }
-              }
-            }
-
-            let totalsRows = '';
-            for (let j = 0; j < numCols; j++) {
-              if (isNumericCol[j] && columnSums[j] !== 0) {
-                totalsRows += `<div class="va-total-item-v7" style="display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px dashed rgba(34, 197, 94, 0.2);"><span class="va-metric-label-v7" style="color: #64748b; font-size: 11px; font-weight: 600; text-transform: uppercase;">${headers[j]}</span><span class="va-metric-value-v7" style="font-weight: 800; color: #059669; font-size: 11px;">$ ${columnSums[j].toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>`;
-              }
-            }
-            sumsHtml = totalsRows;
-          }
-
-          detailsHtml = `<table style="width: 100%; border-collapse: collapse; margin-bottom: 15px;"><tr><td class="va-metric-col-v7 shaded"><span class="va-metric-label-v7">Registros</span><span class="va-metric-value-v7">${totalRecords.toLocaleString()}</span></td><td class="va-metric-col-v7"><span class="va-metric-label-v7">Columnas</span><span class="va-metric-value-v7">${numCols.toLocaleString()}</span></td></tr></table><div style="margin-top: 10px;"><div class="va-metric-label-v7" style="margin-bottom: 6px; display: block;">DIAGRAMA DE CAMPOS</div><div style="display: flex; flex-wrap: wrap; gap: 4px;">${headers.slice(0, 15).map(h => `<span class="va-pill-v7">${h}</span>`).join('')}${headers.length > 15 ? '<span style="font-size: 9px; color: #94a3b8; font-style: italic; margin-left: 5px;">... y más</span>' : ''}</div></div>${sumsHtml ? `<div class="ar-totals-box"><div style="font-size: 10px; color: #065f46; font-weight: 800; text-transform: uppercase; margin-bottom: 8px; letter-spacing: 0.5px; border-bottom: 1px solid #d1fae5; display: block; padding-bottom: 4px;">RESUMEN DE TOTALES FINANCIEROS</div>${sumsHtml}</div>` : ''}`;
+        const mdLine = ext === 'CSV'
+          ? `\n> **Adjunto:** \`${cleanFileName}\` · ${(totalLines - 1).toLocaleString()} registros · **Bóveda Sandra**\n`
+          : `\n> **Adjunto:** \`${cleanFileName}\` · ${totalLines.toLocaleString()} líneas · **Bóveda Sandra**\n`;
+        if (this.editorMode === 'html') {
+          const existingPlain = (this.editorContent || '').replace(/<[^>]*>/g, '').trim();
+          this.editorMode = 'md';
+          this.formatSource = existingPlain ? `${existingPlain}\n${mdLine}` : mdLine.trimStart();
         } else {
-          const totalWords = textContent.split(/\s+/).filter(w => w.length > 0).length;
-          detailsHtml = `<table style="width: 100%; border-collapse: collapse; margin-bottom: 15px;"><tr><td class="va-metric-col-v7 shaded"><span class="va-metric-label-v7">Líneas</span><span class="va-metric-value-v7">${totalLines.toLocaleString()}</span></td><td class="va-metric-col-v7"><span class="va-metric-label-v7">Palabras</span><span class="va-metric-value-v7">${totalWords.toLocaleString()}</span></td></tr></table>`;
+          this.formatSource = (this.formatSource || '') + mdLine;
         }
-
-        const summaryHtml = `<div class="vault-analysis-report-v7"><div class="va-header-v7"><div style="display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; color: #0f172a; text-transform: uppercase;"><i class="fas fa-file-shield" style="color: #64748b; font-size: 16px;"></i><span>AUDITORÍA: <strong>${cleanFileName.toUpperCase()}</strong></span></div><div class="va-pill-v7" style="background: #e2e8f0; border: none; margin: 0;">SAD ARCHIVE V.24</div></div><div class="va-body-v7">${detailsHtml}</div><div class="va-footer-v7"><div style="display: flex; align-items: center; gap: 6px;"><i class="fas fa-fingerprint"></i><span>HASH: ${Math.random().toString(36).substring(2, 10).toUpperCase()}</span></div><div style="color: #10b981; font-weight: 900; font-size: 8px; letter-spacing: 0.5px; text-transform: uppercase;">CONTENEDOR SEGURO VERIFICADO</div></div></div><p><br></p>`;
-
-        setTimeout(() => {
-          if (this.editorElement) {
-            const currentHtml = this.editorElement.nativeElement.innerHTML;
-            this.editorElement.nativeElement.innerHTML = currentHtml + summaryHtml;
-            this.editorContent = this.editorElement.nativeElement.innerHTML;
-          }
-          this.saveDraft();
-        }, 1200);
+        this.onFormatSourceInput();
 
 
       } catch (err) {
@@ -1399,6 +1792,12 @@ export class SecurityComponent implements OnInit, OnChanges {
   }
 
   async executeSendMessage() {
+    // Cuerpo canónico: HTML saneado + metadatos de formato para lectura multiformato
+    const canonicalBody = this.editorMode === 'html'
+      ? this.mailFormat.sanitizeLegacyHtml(this.editorContent || '')
+      : this.mailFormat.flattenToHtml(this.editorMode as BodyFormat, this.formatSource || '');
+    const bodyFormat = this.editorMode;
+    const bodySource = this.editorMode === 'html' ? this.editorContent || '' : (this.formatSource || '');
     // Ya no llamamos a generateDocumentSummary aquí, pues se hace al adjuntar
     const processedAttachments = this.newMessage.attachments.map((att, index) => ({
       sequence: index + 1,
@@ -1413,7 +1812,8 @@ export class SecurityComponent implements OnInit, OnChanges {
       transfer_info: {
         path: att.path,
         source: att.source,
-        hash_control: att.hashControl || null
+        hash_control: att.hashControl || null,
+        sha256: att.sha256 || null
       }
     }));
 
@@ -1434,7 +1834,7 @@ export class SecurityComponent implements OnInit, OnChanges {
       const cuerpoConTrazabilidad = `<div style="padding: 15px; background: #f8fafc; border-radius: 8px; border-left: 4px solid #f59e0b; margin-bottom: 10px;">
                    <p style="margin: 0; font-weight: 700; color: #1e293b;">Respuesta Registrada</p>
                    <p style="margin: 5px 0 0; color: #64748b;">El flujo ha avanzado al estado: <strong style="color: #d97706;">${statusText}</strong>.</p>
-                 </div>${this.editorContent}`;
+                 </div>${canonicalBody}`;
 
       const nuevoHilo = {
         id_mensaje: dynamicMessageId,
@@ -1492,12 +1892,10 @@ export class SecurityComponent implements OnInit, OnChanges {
 
         await this.securityService.updateMailboxStatus(targetMsg.id, targetMsg.status, `Workflow Respuesta`);
 
-        // Emulamos un update eliminando y recreando con el nuevo contenido
-        await this.securityService.deleteMailboxMessage(targetMsg.id);
-        await this.securityService.createMailboxMessage({
-          ...targetMsg,
-          content: updatedContentString
-        });
+        // Upsert por sid (conserva id, adjuntos y workflow)
+        await this.securityService.updateMailboxFullBySid(targetMsg.sid, targetMsg.status, updatedContentString, targetMsg.tracking_info);
+        this.audit('SEND', targetMsg.sid, { mode: 'workflow-reply', miga_id });
+        this.audioService.playSound('compose_send');
 
         this.cancelCompose();
         await this.loadMessages();
@@ -1530,9 +1928,13 @@ export class SecurityComponent implements OnInit, OnChanges {
         subject: this.newMessage.sid,
         author: `${this.authorProfile.usuario}@${this.authorProfile.sistema}`.toLowerCase(),
         recipients: this.newMessage.selectedRecipients,
-        body: this.editorContent,
-        attachments: processedAttachments
-      }
+        body: canonicalBody,
+        body_format: bodyFormat,
+        body_source: bodySource,
+        attachments: processedAttachments,
+        ...(this.exportedMailKeyInfo ? { encryption_key: this.exportedMailKeyInfo } : {})
+      },
+      ...(this.exportedMailKeyInfo ? { encryption_key: this.exportedMailKeyInfo } : {})
     };
 
     // Inyección condicional si el usuario inicializó un nuevo Hilo
@@ -1586,6 +1988,13 @@ export class SecurityComponent implements OnInit, OnChanges {
         direction: 'outbox',
         user_login: this.authorProfile.usuario
       });
+      this.audit('SEND', dynamicMessageId, {
+        subject: this.newMessage.sid,
+        format: bodyFormat,
+        recipients: this.newMessage.selectedRecipients,
+        attachments: processedAttachments.length
+      });
+      this.audioService.playSound('compose_send');
 
       this.cancelCompose();
       await this.loadMessages();
@@ -1700,19 +2109,14 @@ export class SecurityComponent implements OnInit, OnChanges {
         });
       }
 
-      // 3. Update local SQLite database
+      // 3. Update local SQLite database (upsert por sid, sin perder adjuntos)
       const updatedContentString = JSON.stringify(this.parsedContent);
       msg.content = updatedContentString;
       msg.status = (decision === 'APROBADO' || decision === 'COMPLETADO') ? 'Approved' : 'Rejected';
 
-      await this.securityService.updateMailboxStatus(msg.id, msg.status, `Workflow ${decision}`);
-
-      // Re-create to persist full content body
-      await this.securityService.deleteMailboxMessage(msg.id);
-      await this.securityService.createMailboxMessage({
-        ...msg,
-        content: updatedContentString
-      });
+      await this.securityService.updateMailboxFullBySid(msg.sid, msg.status, updatedContentString, `Workflow ${decision}`);
+      this.audit('WORKFLOW_DECISION', this.parsedContent?.workflow?.id_referencia_doc || msg.sid, { decision, sid: msg.sid });
+      this.audioService.playSound(decision === 'APROBADO' || decision === 'COMPLETADO' ? 'workflow_approve' : 'workflow_reject');
 
       this.snapService.show(`Flujo marcado como ${decision}`, undefined, 'success');
       this.appState.setViewerLoading(false);
@@ -1740,6 +2144,8 @@ export class SecurityComponent implements OnInit, OnChanges {
     const templateHtml = MAIL_TEMPLATES[type](data);
 
     if (templateHtml) {
+      this.editorMode = 'html';
+      this.formatSource = '';
       this.editorContent = templateHtml;
       this.editorInitialContent = templateHtml;
       this.saveDraft();
@@ -1834,6 +2240,47 @@ export class SecurityComponent implements OnInit, OnChanges {
     this.generateDocumentSummary(newAtt);
     this.saveDraft();
     this.verifyAttachmentCertification(filePath);
+    void this.validateAndUploadAttachment(newAtt);
+  }
+
+  topRightToasts: Array<{ id: string; title: string; message: string; type: 'error' | 'warning' | 'success' | 'info' }> = [];
+
+  showTopRightToast(title: string, message: string, type: 'error' | 'warning' | 'success' | 'info' = 'error') {
+    const id = 'toast-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+    this.topRightToasts = [{ id, title, message, type }, ...this.topRightToasts].slice(0, 4);
+    if (type === 'error' || type === 'warning') {
+      this.audioService.playSound(type);
+    }
+    setTimeout(() => this.dismissTopRightToast(id), 7000);
+  }
+
+  dismissTopRightToast(id: string) {
+    this.topRightToasts = this.topRightToasts.filter((t) => t.id !== id);
+  }
+
+  async validateAndUploadAttachment(att: any) {
+    const report = await this.runAttachmentGuard(att);
+    if (report && report.blocks.length > 0) {
+      att.status = 'ERROR';
+      att.errorDetail = report.blocks[0].message;
+      return;
+    }
+    if (this.activeConnection?.ip_address) {
+      try {
+        await this.performDeferredUpload(att, () => {});
+        this.saveDraft();
+      } catch (e: any) {
+        const msg = e?.message || String(e);
+        att.status = 'ERROR';
+        att.errorDetail = msg;
+        this.showTopRightToast(`Fallo al cargar ${att.name}`, msg, 'error');
+      }
+    }
+  }
+
+  async retryAttachmentUpload(att: any, event?: Event) {
+    if (event) event.stopPropagation();
+    await this.validateAndUploadAttachment(att);
   }
 
   async verifyAttachmentCertification(path: string) {
@@ -1869,6 +2316,7 @@ export class SecurityComponent implements OnInit, OnChanges {
     this.generateDocumentSummary(newAtt);
     this.saveDraft();
     this.verifyAttachmentCertification(doc.file_path);
+    void this.validateAndUploadAttachment(newAtt);
     this.closeSecureVaultModal();
   }
 
@@ -1946,6 +2394,7 @@ export class SecurityComponent implements OnInit, OnChanges {
 
   toggleTrace() {
     this.showTrace = !this.showTrace;
+    if (this.showTrace) this.loadAuditTimeline();
   }
 
   isObject(val: any): boolean {
@@ -2166,6 +2615,12 @@ export class SecurityComponent implements OnInit, OnChanges {
 
       console.log("Download complete:", localPath);
 
+      const safeToOpen = await this.scanReceivedAttachment(att, localPath, msg);
+      if (!safeToOpen) {
+        this.downloadingStatus.delete(att.remote_code);
+        return;
+      }
+
       // Refresh history to ensure the local index knows about the new file
       await this.loadHistory();
 
@@ -2188,12 +2643,7 @@ export class SecurityComponent implements OnInit, OnChanges {
 
         if (found) {
           msg.content = JSON.stringify(parsedContent);
-          // Emulamos UPDATE con delete/insert local
-          await this.securityService.deleteMailboxMessage(msg.id);
-          await this.securityService.createMailboxMessage({
-            ...msg,
-            content: msg.content
-          });
+          await this.securityService.updateMailboxFullBySid(msg.sid, msg.status, msg.content, msg.tracking_info);
           att.name = cleanName;
         }
       }
@@ -2206,6 +2656,258 @@ export class SecurityComponent implements OnInit, OnChanges {
       console.error("Error downloading attachment", e);
       this.downloadingStatus.delete(att.remote_code);
     }
+  }
+
+  async scanReceivedAttachment(att: any, localPath: string, msg: MailboxMessage): Promise<boolean> {
+    try {
+      const report = await this.mailGuard.validateAttachment(localPath, att.name || 'documento');
+      const guid = this.getMessageGuid(msg.content) || msg.sid;
+      if (report.blocks.length > 0) {
+        this.audit('THREAT_DETECTED', guid, {
+          sid: msg.sid,
+          attachment: att.name,
+          codes: report.blocks.map(b => b.code),
+          messages: report.blocks.map(b => b.message)
+        });
+        try {
+          await this.securityService.setMailboxQuarantine(msg.sid, this.currentUserLogin, true);
+          msg.quarantined = true;
+        } catch (e) {
+          console.warn('No se pudo marcar cuarentena:', e);
+        }
+        this.audioService.playSound('validation_error');
+        this.snapService.show(`Adjunto en cuarentena: ${att.name} — ${report.blocks[0].message}`, undefined, 'error');
+        this.loadMessages();
+        return false;
+      }
+      if (report.warnings.length > 0) {
+        this.audit('SEAL_FAILED', guid, { sid: msg.sid, attachment: att.name, warnings: report.warnings.map(w => w.code) });
+        this.snapService.show(`Advertencia de seguridad en ${att.name}: ${report.warnings[0].message}`, undefined, 'warning');
+      } else {
+        this.audit('SEAL_VERIFIED', guid, { sid: msg.sid, attachment: att.name, sha256: report.meta?.sha256 || null });
+        this.audioService.playSound('seal_verified');
+      }
+      return true;
+    } catch (e) {
+      console.warn('[MailGuard] Error escaneando adjunto recibido', e);
+      return true;
+    }
+  }
+
+  sdrCeremonyModal = {
+    show: false,
+    att: null as any,
+    path: '',
+    fileName: '',
+    vaultUnlocked: false,
+    passphrase: '',
+    showPassphrase: false,
+    isProcessing: false,
+    isForeignVault: false,
+    signatureInfo: '',
+    decryptedPath: '',
+    errorMsg: '',
+    step: 'unlock' as 'unlock' | 'done',
+  };
+
+  async startSdrCeremony(att: any, path: string, fileName: string) {
+    let vaultUnlocked = false;
+    let isForeignVault = false;
+    let signatureInfo = '';
+    try {
+      const st: any = await invoke('keys_vault_status');
+      vaultUnlocked = !!st?.unlocked;
+    } catch {
+      vaultUnlocked = false;
+    }
+    if (vaultUnlocked) {
+      try {
+        const hdr: any = await invoke('keys_explorer_header', { targetPath: path, action: 'inspect' });
+        isForeignVault = hdr?.signature_valid === false || !!hdr?.foreign_vault;
+        signatureInfo = hdr?.signature || '';
+      } catch {
+        // header opcional
+      }
+    }
+
+    this.sdrCeremonyModal = {
+      show: true,
+      att,
+      path,
+      fileName,
+      vaultUnlocked,
+      passphrase: '',
+      showPassphrase: false,
+      isProcessing: false,
+      isForeignVault,
+      signatureInfo,
+      decryptedPath: '',
+      errorMsg: '',
+      step: 'unlock',
+    };
+    this.audioService.playSound(isForeignVault ? 'warning' : 'alert');
+    this.cdr.detectChanges();
+  }
+
+  closeSdrCeremony() {
+    this.sdrCeremonyModal.show = false;
+    this.sdrCeremonyModal.passphrase = '';
+  }
+
+  async executeSdrCeremony() {
+    const m = this.sdrCeremonyModal;
+    if (m.isProcessing) return;
+    m.errorMsg = '';
+    m.isProcessing = true;
+    try {
+      if (!m.vaultUnlocked) {
+        if (!m.passphrase.trim()) {
+          m.errorMsg = 'Ingresa la clave de la bóveda para desencriptar el documento.';
+          m.isProcessing = false;
+          return;
+        }
+        const unlockRes: any = await invoke('keys_vault_unlock', { passkey: m.passphrase });
+        m.vaultUnlocked = !!unlockRes?.unlocked || true;
+        try {
+          const hdr: any = await invoke('keys_explorer_header', { targetPath: m.path, action: 'inspect' });
+          m.isForeignVault = hdr?.signature_valid === false || !!hdr?.foreign_vault;
+          m.signatureInfo = hdr?.signature || '';
+        } catch {}
+      }
+
+      const opened = await this.openSdrWithPreview(m.path, m.fileName, m.att);
+      if (opened) {
+        this.audit('SDR_DECRYPT', this.selectedMessage?.sid || 'VAULT', {
+          file: m.fileName,
+          mode: 'in-memory-preview',
+          foreignVault: m.isForeignVault,
+        });
+        this.audioService.playSound('seal_verified');
+        this.showTopRightToast('Archivo .SDR desencriptado', 'Traza forense registrada correctamente.', 'success');
+        this.closeSdrCeremony();
+      }
+    } catch (e: any) {
+      const msg = e?.message || String(e);
+      m.errorMsg = m.isForeignVault
+        ? `No se pudo desencriptar con tu bóveda actual (firmado por otra bóveda). Usa el Explorador de Bóveda para gestionar su clave. (${msg})`
+        : `No se pudo desencriptar el archivo .SDR: ${msg}`;
+      this.audioService.playSound('error');
+    } finally {
+      m.isProcessing = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async openSdrWithPreview(path: string, displayName: string, att?: any): Promise<boolean> {
+    let res: any;
+    try {
+      res = await invoke<any>('keys_explorer_preview_local', {
+        path,
+        archiveEntry: null,
+        ssePin: null,
+      });
+    } catch (primaryErr) {
+      // Si la bóveda activa no pudo descifrar (ej. documento firmado por otra bóveda), probar Banco de Llaves Externas
+      const extRes = await invoke<any>('keys_external_test_decrypt', {
+        path,
+        keyId: null,
+      });
+      res = extRes?.preview;
+      if (extRes?.matched_label) {
+        this.showTopRightToast(
+          'Llave externa aplicada',
+          `Descifrado con "${extRes.matched_label}" (${extRes.matched_key_tag}).`,
+          'info',
+        );
+      }
+    }
+
+    const innerName = (res?.filename || res?.name || displayName || 'documento')
+      .replace(/\.(sdr|sdrpack)$/i, '');
+    const tabId = `sdr-${att?.id || Date.now()}-${innerName}`;
+
+    if (res?.kind === 'pdf' && res?.base64) {
+      const binary = atob(res.base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      const blob = new Blob([bytes], { type: 'application/pdf' });
+      const content = this.sanitizer.bypassSecurityTrustResourceUrl(URL.createObjectURL(blob));
+      this.appState.addTab({
+        id: tabId,
+        name: innerName,
+        icon: 'fas fa-file-pdf',
+        type: 'pdf-viewer',
+        isProtected: false,
+        content,
+        mimeType: 'application/pdf',
+        filePath: path,
+        showToolbar: true,
+      });
+      return true;
+    }
+
+    if (res?.kind === 'image' && res?.base64) {
+      const mime = res?.mime || 'image/png';
+      const binary = atob(res.base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      const blob = new Blob([bytes], { type: mime });
+      const content = this.sanitizer.bypassSecurityTrustResourceUrl(URL.createObjectURL(blob));
+      this.appState.addTab({
+        id: tabId,
+        name: innerName,
+        icon: 'fas fa-image',
+        type: 'file-viewer',
+        content,
+        mimeType: mime,
+        isProtected: false,
+        filePath: path,
+      });
+      return true;
+    }
+
+    if (res?.kind === 'text' || (res?.text !== undefined && res?.text !== null && res?.kind !== 'pdf' && res?.kind !== 'image')) {
+      this.appState.addTab({
+        id: tabId,
+        name: innerName,
+        icon: 'fas fa-file-alt',
+        type: 'file-viewer',
+        content: undefined,
+        mimeType: res?.mime || 'text/plain',
+        isProtected: false,
+        filePath: path,
+        txtContent: res?.text || '',
+      });
+      return true;
+    }
+
+    this.showTopRightToast(
+      'Contenedor .SDR listo',
+      `El archivo "${innerName}" es un paquete/binario; ábrelo desde el Explorador de Bóveda.`,
+      'info',
+    );
+    return false;
+  }
+
+  goToVaultExplorer() {
+    this.closeSdrCeremony();
+    this.appState.setActiveTab('keys');
+  }
+
+  openDecryptedSdrFile() {
+    const outPath = this.sdrCeremonyModal.decryptedPath;
+    if (!outPath) return;
+    const fileName = outPath.split(/[\\/]/).pop() || 'documento';
+    const ext = fileName.split('.').pop()?.toUpperCase() || 'FILE';
+    this.closeSdrCeremony();
+    void this.openAttachment({
+      name: fileName,
+      path: outPath,
+      source: 'LOCAL',
+      type: ext,
+      extension: ext,
+      status: 'DONE',
+    });
   }
 
   async openAttachment(att: any) {
@@ -2275,6 +2977,36 @@ export class SecurityComponent implements OnInit, OnChanges {
       const isImage = ['PNG', 'JPG', 'JPEG', 'GIF'].includes(ext);
       const isPDF = ext === 'PDF';
       const isSSE = ext === 'SSE';
+      const isSDR = ext === 'SDR' || ext === 'SDRPACK' || cleanName.toLowerCase().endsWith('.sdr') || cleanName.toLowerCase().endsWith('.sdrpack');
+
+      if (isSDR) {
+        if (!path) {
+          this.appState.setViewerLoading(false);
+          this.showTopRightToast('Archivo no disponible localmente', 'Descarga el archivo .SDR antes de abrirlo.', 'warning');
+          return;
+        }
+        try {
+          const st: any = await invoke('keys_vault_status');
+          if (st?.unlocked) {
+            const opened = await this.openSdrWithPreview(path, cleanName, att);
+            if (opened) {
+              this.audit('SDR_DECRYPT', this.selectedMessage?.sid || 'VAULT', {
+                file: cleanName,
+                mode: 'in-memory-preview',
+              });
+              this.audioService.playSound('seal_verified');
+            }
+            this.appState.setViewerLoading(false);
+            return;
+          }
+        } catch {
+          // Si falla la vista directa (ej. bóveda cerrada o firma distinta), abrir ceremonia moderna
+        }
+        this.appState.setViewerLoading(false);
+        await this.startSdrCeremony(att, path, cleanName);
+        return;
+      }
+
       let mimeType = '';
       if (isPDF || isSSE) mimeType = 'application/pdf';
       else if (ext === 'PNG') mimeType = 'image/png';

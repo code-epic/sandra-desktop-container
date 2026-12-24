@@ -66,6 +66,27 @@ export class ConfigComponent implements OnInit {
 
   selectedPerfMode: string = 'auto';
 
+  mailGuard = { headerValidation: true, threatScan: true };
+
+  loadMailGuardConfig() {
+    try {
+      const raw = localStorage.getItem('sdc_ui_config');
+      const cfg = raw ? JSON.parse(raw) : {};
+      const mg = cfg?.mailGuard || {};
+      this.mailGuard.headerValidation = mg.headerValidation !== false;
+      this.mailGuard.threatScan = mg.threatScan !== false;
+    } catch { this.mailGuard = { headerValidation: true, threatScan: true }; }
+  }
+
+  saveMailGuardConfig() {
+    try {
+      const raw = localStorage.getItem('sdc_ui_config');
+      const cfg = raw ? JSON.parse(raw) : {};
+      cfg.mailGuard = { ...this.mailGuard };
+      localStorage.setItem('sdc_ui_config', JSON.stringify(cfg));
+    } catch {}
+  }
+
   // --- Seguridad y Cambio de Clave ---
   changePasswordForm!: FormGroup;
   showClave = false;
@@ -126,6 +147,7 @@ export class ConfigComponent implements OnInit {
   }
 
   async ngOnInit() {
+    this.loadMailGuardConfig();
     this.initForm();
     this.checkInitialTotpStatus();
     await this.loadBuildInfo();

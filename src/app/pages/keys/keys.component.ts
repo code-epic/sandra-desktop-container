@@ -258,7 +258,32 @@ export class KeysComponent implements OnInit, OnDestroy {
   showPhraseModal = false;
 
   // --- Listado ---
-  activeTab: "keys" | "files" | "explorer" | "audit" = "keys";
+  activeTab: "keys" | "files" | "explorer" | "recent" | "external" | "audit" =
+    (localStorage.getItem("sdc_keys_last_tab") as "keys" | "files" | "explorer" | "recent" | "external" | "audit") || "keys";
+
+  // --- Banco de Llaves Externas / Compartidas ---
+  externalKeys: { id: number; label: string; key_tag: string; created_at: string }[] = [];
+  shareKeyLabel = "Mi Bóveda Sandra";
+  exportedKeyBundle: { label: string; key_tag: string; dek_hex: string; bundle_json: string } | null = null;
+  importKeyLabel = "";
+  importKeyPayload = "";
+  externalKeysBusy = false;
+  externalTestResult: { matched_label: string; matched_key_tag: string; filename: string } | null = null;
+
+  // --- Recientes Cifrados y Transferencia a Unidad Externa ---
+  recentEncryptedFiles: any[] = [];
+  storageDrives: { name: string; mount_point: string; available_bytes: number; total_bytes: number; is_removable: boolean }[] = [];
+  isTransferring = false;
+  transferProgress = 0;
+  transferStatusMessage = "Preparando respaldo...";
+  transferModal = {
+    show: false,
+    destDir: "",
+    deleteSource: false,
+    passkey: "",
+    showPass: false,
+    error: "",
+  };
   keys: KeyEntry[] = [];
   files: FileEntry[] = [];
   listLoading = false;
@@ -268,9 +293,9 @@ export class KeysComponent implements OnInit, OnDestroy {
 
   // --- Explorador de Archivos Protegidos ---
   explorerBookmarks: ExplorerBookmark[] = [];
-  explorerPath = "";
+  explorerPath = localStorage.getItem("sdc_keys_last_explorer_path") || "";
   explorerParentPath: string | null = null;
-  explorerPathInput = "";
+  explorerPathInput = localStorage.getItem("sdc_keys_last_explorer_path") || "";
   explorerPattern = "";
   explorerSelectors = "";
   explorerQuickChip = "all";
@@ -359,6 +384,8 @@ export class KeysComponent implements OnInit, OnDestroy {
     keepOriginalOnEncrypt: true,
     /** Al desencriptar: true = borrar el contenedor .sdr/.sdrpack original tras restaurar */
     deleteEncryptedOnDecrypt: true,
+    /** Al cifrar archivo individual: guardar copia en el tab Archivos de la Bóveda */
+    saveToVaultFiles: false,
   };
 
   /** Estado de firma conocido por login (solo tras revelar la clave). */
@@ -469,7 +496,7 @@ export class KeysComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
-    // Al destruir (cambio de pestaña) se bloquea la bóveda y se limpia todo.
+    // Limpiar UI local al cambiar de pestaña, manteniendo la bóveda abierta mientras el usuario opera en la plataforma.
     this.stopInactivityWatch();
     if (this.toastTimer) {
       clearTimeout(this.toastTimer);
@@ -477,10 +504,6 @@ export class KeysComponent implements OnInit, OnDestroy {
     }
     this.closeViewer();
     this.clearSensitiveState();
-    // El comando es idempotente: si no había sesión, simplemente no hace nada.
-    invoke("keys_vault_lock").catch(() => {
-      /* Bloqueo best-effort: el backend cerrará la sesión igualmente */
-    });
   }
 
   // ==========================================================================
@@ -521,9 +544,11 @@ export class KeysComponent implements OnInit, OnDestroy {
         entries: this.keys.length,
         files: this.files.length,
       };
-      if (this.explorerBookmarks.length === 0) {
+      if (this.activeTab === "explorer" || this.explorerBookmarks.length === 0) {
         void this.initExplorer();
       }
+      void this.loadExternalKeys();
+      void this.loadRecentEncryptedFiles();
     } catch (e) {
       this.showToast("No se pudo leer la bóveda: " + this.errMsg(e), "error");
     } finally {
@@ -1680,16 +1705,281 @@ export class KeysComponent implements OnInit, OnDestroy {
   // Explorador de Archivos Protegidos, ZIP, PDF, Cabeceras y Esteganografía
   // ==========================================================================
 
-  switchTab(tab: "keys" | "files" | "explorer" | "audit"): void {
+  switchTab(tab: "keys" | "files" | "explorer" | "recent" | "external" | "audit"): void {
     this.activeTab = tab;
+    try {
+      localStorage.setItem("sdc_keys_last_tab", tab);
+    } catch {}
     if (tab === "explorer") {
       if (!this.explorerPath) {
         void this.initExplorer();
       } else {
         void this.scanExplorer();
       }
+    } else if (tab === "recent") {
+      void this.loadRecentEncryptedFiles();
+    } else if (tab === "external") {
+      void this.loadExternalKeys();
     } else if (tab === "audit") {
       void this.loadAuditLogs();
+    }
+  }
+
+  async loadRecentEncryptedFiles(): Promise<void> {
+    try {
+      this.recentEncryptedFiles = (await invoke<any[]>("keys_recent_encrypted_list")) || [];
+    } catch {
+      this.recentEncryptedFiles = [];
+    }
+  }
+
+  async deleteExplorerFile(path: string, name: string): Promise<void> {
+    if (!confirm(`¿Eliminar permanentemente "${name}" del disco?`)) return;
+    try {
+      await invoke("keys_explorer_delete_file", { path });
+      this.showToast(`Documento "${name}" eliminado`, "info");
+      await this.loadRecentEncryptedFiles();
+      if (this.activeTab === "explorer") {
+        await this.scanExplorer();
+      }
+    } catch (e) {
+      this.showToast("No se pudo eliminar: " + this.errMsg(e), "error");
+    }
+  }
+
+  async openTransferModal(): Promise<void> {
+    this.transferModal = {
+      show: true,
+      destDir: "",
+      deleteSource: false,
+      passkey: "",
+      showPass: false,
+      error: "",
+    };
+    await this.loadRecentEncryptedFiles();
+    try {
+      this.storageDrives = (await invoke<any[]>("keys_list_storage_drives")) || [];
+      if (this.storageDrives.length > 0) {
+        const removable = this.storageDrives.find((d) => d.is_removable);
+        this.transferModal.destDir = (removable || this.storageDrives[0]).mount_point;
+      }
+    } catch {
+      this.storageDrives = [];
+    }
+  }
+
+  closeTransferModal(): void {
+    this.transferModal.show = false;
+    this.transferModal.passkey = "";
+  }
+
+  async pickTransferFolder(): Promise<void> {
+    try {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const dest = await open({ directory: true, multiple: false });
+      const destDir = Array.isArray(dest) ? dest[0] : dest;
+      if (destDir && typeof destDir === "string") {
+        this.transferModal.destDir = destDir;
+      }
+    } catch {}
+  }
+
+  async executeTransferModal(): Promise<void> {
+    if (this.isTransferring) return;
+    this.transferModal.error = "";
+    if (!this.transferModal.destDir) {
+      this.transferModal.error = "Selecciona una unidad o carpeta de destino.";
+      return;
+    }
+    if (!this.transferModal.passkey.trim()) {
+      this.transferModal.error = "Ingresa la clave de la bóveda para autorizar la copia respaldo.";
+      return;
+    }
+
+    const paths = this.recentEncryptedFiles.filter((f) => f.exists).map((f) => f.file_path);
+    const passkey = this.transferModal.passkey;
+    const destDir = this.transferModal.destDir;
+    const deleteSource = this.transferModal.deleteSource;
+
+    this.transferModal.show = false;
+    this.isTransferring = true;
+    this.transferProgress = 5;
+    this.transferStatusMessage = "Iniciando transferencia de respaldo...";
+
+    const onProgress = new Channel<{
+      phase: string;
+      current_bytes: number;
+      total_bytes: number;
+      percent: number;
+      current_item: string | null;
+    }>();
+    onProgress.onmessage = (ev) => {
+      this.transferProgress = Math.max(this.transferProgress, ev.percent || 0);
+      if (ev.current_item) {
+        this.transferStatusMessage = ev.current_item;
+      }
+    };
+
+    try {
+      const res = await invoke<any>("keys_transfer_to_external_drive", {
+        passkey,
+        destDir,
+        filePaths: paths,
+        deleteSource,
+        onProgress,
+      });
+      this.transferProgress = 100;
+      this.transferModal.passkey = "";
+      this.showToast(
+        `Respaldo estructurado creado en: ${res.backup_dir || res.ssv_path}` +
+          (res.deleted_count > 0 ? ` (${res.deleted_count} eliminados del origen)` : ""),
+        "success",
+      );
+      await this.loadRecentEncryptedFiles();
+      if (this.activeTab === "explorer") {
+        await this.scanExplorer();
+      }
+    } catch (e) {
+      this.transferModal.show = true;
+      this.transferModal.error = this.errMsg(e);
+    } finally {
+      this.isTransferring = false;
+    }
+  }
+
+  async loadExternalKeys(): Promise<void> {
+    try {
+      this.externalKeys = (await invoke<any[]>("keys_external_list")) || [];
+    } catch {
+      this.externalKeys = [];
+    }
+  }
+
+  async exportShareKey(): Promise<void> {
+    try {
+      this.exportedKeyBundle = await invoke<any>("keys_export_share_key", {
+        label: this.shareKeyLabel || "Mi Bóveda Sandra",
+      });
+      this.showToast(`Llave generada (${this.exportedKeyBundle?.key_tag})`, "success");
+    } catch (e) {
+      this.showToast("No se pudo exportar la llave: " + this.errMsg(e), "error");
+    }
+  }
+
+  copyShareKeyBundle(): void {
+    if (!this.exportedKeyBundle?.bundle_json) return;
+    navigator.clipboard.writeText(this.exportedKeyBundle.bundle_json);
+    this.showToast("Llave compartida copiada al portapapeles", "success");
+  }
+
+  downloadShareKeyFile(): void {
+    if (!this.exportedKeyBundle?.bundle_json) return;
+    const blob = new Blob([this.exportedKeyBundle.bundle_json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${(this.exportedKeyBundle.key_tag || "sandra-key").toLowerCase()}.sdrkey`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1200);
+  }
+
+  async importExternalKeyFromText(): Promise<void> {
+    if (!this.importKeyPayload.trim()) {
+      this.showToast("Pega el JSON o hex de la llave externa", "warning");
+      return;
+    }
+    this.externalKeysBusy = true;
+    try {
+      const rec = await invoke<any>("keys_external_import", {
+        label: this.importKeyLabel.trim() || "",
+        keyPayload: this.importKeyPayload.trim(),
+      });
+      this.importKeyLabel = "";
+      this.importKeyPayload = "";
+      await this.loadExternalKeys();
+      this.showToast(`Llave "${rec.label}" (${rec.key_tag}) guardada en el banco`, "success");
+    } catch (e) {
+      this.showToast("Error importando llave: " + this.errMsg(e), "error");
+    } finally {
+      this.externalKeysBusy = false;
+    }
+  }
+
+  async importExternalKeyFromFile(ev: Event): Promise<void> {
+    const input = ev.target as HTMLInputElement;
+    const file = input?.files?.[0];
+    if (!file) return;
+    try {
+      const content = await file.text();
+      this.importKeyPayload = content;
+      if (!this.importKeyLabel.trim()) {
+        this.importKeyLabel = file.name.replace(/\.sdrkey(\.json)?$/i, "");
+      }
+      await this.importExternalKeyFromText();
+    } catch (e) {
+      this.showToast("No se pudo leer el archivo .sdrkey: " + this.errMsg(e), "error");
+    } finally {
+      input.value = "";
+    }
+  }
+
+  async deleteExternalKey(id: number): Promise<void> {
+    try {
+      await invoke("keys_external_delete", { id });
+      await this.loadExternalKeys();
+      this.showToast("Llave externa eliminada", "info");
+    } catch (e) {
+      this.showToast("No se pudo eliminar: " + this.errMsg(e), "error");
+    }
+  }
+
+  async testDecryptWithExternalKey(keyId?: number): Promise<void> {
+    try {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const selected = await open({
+        multiple: false,
+        filters: [{ name: "Contenedor Sandra (.sdr)", extensions: ["sdr"] }],
+      });
+      const filePath = Array.isArray(selected) ? selected[0] : selected;
+      if (!filePath || typeof filePath !== "string") return;
+
+      const res = await invoke<any>("keys_external_test_decrypt", {
+        path: filePath,
+        keyId: keyId ?? null,
+      });
+      const pv = res.preview;
+      this.externalTestResult = {
+        matched_label: res.matched_label,
+        matched_key_tag: res.matched_key_tag,
+        filename: pv.filename,
+      };
+      this.showToast(
+        `Descifrado exitoso con "${res.matched_label}" (${res.matched_key_tag})`,
+        "success",
+      );
+
+      this.viewer = {
+        show: true,
+        loading: false,
+        name: pv.name || pv.filename,
+        filename: pv.filename,
+        size_bytes: pv.size_bytes,
+        kind: pv.kind,
+        mime: pv.mime || "",
+        text: pv.text || "",
+        base64: pv.base64 || "",
+        lines: pv.kind === "text" ? (pv.text || "").split(/\r?\n/) : [],
+        truncated: false,
+      };
+      if (pv.kind === "pdf" || pv.kind === "image") {
+        const mime = this.resolveMime(pv.mime || "", pv.filename, pv.kind);
+        const blob = this.base64ToBlob(pv.base64 || "", mime);
+        this.viewerBlobUrl = URL.createObjectURL(blob);
+      }
+    } catch (e) {
+      this.showToast("Prueba de descifrado fallida: " + this.errMsg(e), "error");
     }
   }
 
@@ -1726,6 +2016,9 @@ export class KeysComponent implements OnInit, OnDestroy {
 
       this.explorerPath = res.current_path;
       this.explorerPathInput = res.current_path;
+      try {
+        localStorage.setItem("sdc_keys_last_explorer_path", res.current_path);
+      } catch {}
       this.explorerParentPath = res.parent_path;
       this.explorerEntries = res.entries || [];
     } catch (e) {
@@ -1840,6 +2133,7 @@ export class KeysComponent implements OnInit, OnDestroy {
       customOutPath: "",
       keepOriginalOnEncrypt: true,
       deleteEncryptedOnDecrypt: true,
+      saveToVaultFiles: false,
     };
   }
 
@@ -1864,6 +2158,7 @@ export class KeysComponent implements OnInit, OnDestroy {
         customOutPath: String(outPath),
         keepOriginalOnEncrypt: true,
         deleteEncryptedOnDecrypt: true,
+        saveToVaultFiles: false,
       };
     } catch (e) {
       this.showToast("No se pudo elegir destino: " + this.errMsg(e), "error");
@@ -1881,6 +2176,7 @@ export class KeysComponent implements OnInit, OnDestroy {
       customOutPath: "",
       keepOriginalOnEncrypt: true,
       deleteEncryptedOnDecrypt: true,
+      saveToVaultFiles: false,
     };
   }
 
@@ -1896,6 +2192,7 @@ export class KeysComponent implements OnInit, OnDestroy {
       customOutPath: "",
       keepOriginalOnEncrypt: true,
       deleteEncryptedOnDecrypt: true,
+      saveToVaultFiles: false,
     };
   }
 
@@ -1912,10 +2209,28 @@ export class KeysComponent implements OnInit, OnDestroy {
     const customOut = this.cryptoPrompt.customOutPath.trim() || null;
     const wipeOriginalOnEncrypt = !this.cryptoPrompt.keepOriginalOnEncrypt;
     const wipeEncryptedOnDecrypt = this.cryptoPrompt.deleteEncryptedOnDecrypt;
+    const saveToVaultFiles = this.cryptoPrompt.saveToVaultFiles;
 
     this.closeCryptoPrompt();
 
     if (kind === "encrypt-single" && item) {
+      if (saveToVaultFiles && !item.is_dir) {
+        try {
+          const suggested =
+            item.name.replace(/\.[^.]+$/, "") || item.name;
+          await invoke("keys_save_file", {
+            name: suggested,
+            path: item.path,
+            deleteOriginal: false,
+          });
+          await this.loadList();
+        } catch (e) {
+          this.showToast(
+            "No se pudo guardar copia en Archivos: " + this.errMsg(e),
+            "warning",
+          );
+        }
+      }
       await this.protectExplorerEntry(item, wipeOriginalOnEncrypt);
     } else if (kind === "encrypt-current-folder" && customOut) {
       await this.executeProtectCurrentFolder(customOut, wipeOriginalOnEncrypt);
@@ -1955,6 +2270,7 @@ export class KeysComponent implements OnInit, OnDestroy {
         "success",
       );
       await this.scanExplorer();
+      await this.loadRecentEncryptedFiles();
     } catch (e) {
       this.showToast("Error al proteger: " + this.errMsg(e), "error");
     } finally {
@@ -1995,6 +2311,7 @@ export class KeysComponent implements OnInit, OnDestroy {
       } else {
         await this.scanExplorer();
       }
+      await this.loadRecentEncryptedFiles();
     } catch (e) {
       this.showToast("Error empaquetando carpeta: " + this.errMsg(e), "error");
     } finally {
@@ -2026,6 +2343,7 @@ export class KeysComponent implements OnInit, OnDestroy {
         sum.failed > 0 ? "warning" : "success",
       );
       await this.scanExplorer();
+      await this.loadRecentEncryptedFiles();
     } catch (e) {
       this.showToast("Error en lote: " + this.errMsg(e), "error");
     } finally {
@@ -2609,98 +2927,20 @@ export class KeysComponent implements OnInit, OnDestroy {
       const formattedOrigSize = this.formatSize(mf.original_bytes);
       const formattedDate = this.formatDate(mf.generated_at_utc);
 
-      const bodyHtml = `
-<div style="font-family: 'Inter', 'Segoe UI', Arial, sans-serif; color: #0f172a; line-height: 1.6; max-width: 860px; margin: 0 auto;">
-  <div style="background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); color: #f8fafc; padding: 18px 22px; border-radius: 12px 12px 0 0; border-bottom: 3px solid #10b981;">
-    <div style="font-size: 10px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: #34d399; margin-bottom: 4px;">
-      CLASIFICACIÓN: CONFIDENCIAL // CUSTODIA CRIPTOGRÁFICA DE GRADO MILITAR
-    </div>
-    <div style="font-size: 16px; font-weight: 800; letter-spacing: -0.2px;">
-      DESPACHO AUDITADO DE ACTIVO CIFRADO · ${this.escapeHtml(mf.audit_id)}
-    </div>
-    <div style="font-size: 11px; color: #94a3b8; margin-top: 4px; font-family: 'Fira Code', Consolas, monospace;">
-      Emisión UTC: ${this.escapeHtml(mf.generated_at_utc)} (${this.escapeHtml(formattedDate)})
-    </div>
-  </div>
-
-  <div style="background: #ffffff; border: 1px solid #cbd5e1; border-top: none; padding: 20px 22px;">
-    <h4 style="margin: 0 0 8px; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; color: #065f46; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px;">
-      1. Descripción de Auditoría del Documento
-    </h4>
-    <p style="margin: 0 0 14px; font-size: 13px; color: #334155;">
-      Por medio del presente despacho certificado se remite al <strong>Área de Seguridad</strong> el contenedor criptográfico
-      <strong>${this.escapeHtml(mf.attachment_name)}</strong>, generado y validado bajo custodia Zero-Knowledge en la
-      <strong>Bóveda de Claves Sandra (sandra_crypt_passwd)</strong>. El activo encapsulado
-      (<em>${this.escapeHtml(mf.original_name)}</em>) se transmite <strong>íntegramente cifrado</strong> extremo a extremo,
-      sin exposición de contenido en texto plano durante su almacenamiento ni transferencia.
-    </p>
-
-    <h4 style="margin: 16px 0 10px; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; color: #065f46; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px;">
-      2. Resumen Forense Detallado del Activo
-    </h4>
-    <table style="width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 18px; border: 1px solid #e2e8f0;">
-      <tbody>
-        <tr style="background: #f8fafc;">
-          <td style="padding: 8px 12px; font-weight: 700; color: #475569; width: 34%; border-bottom: 1px solid #e2e8f0;">ID de Auditoría Forense</td>
-          <td style="padding: 8px 12px; font-family: 'Fira Code', monospace; font-weight: 700; color: #0f172a; border-bottom: 1px solid #e2e8f0;">${this.escapeHtml(mf.audit_id)}</td>
-        </tr>
-        <tr>
-          <td style="padding: 8px 12px; font-weight: 700; color: #475569; border-bottom: 1px solid #e2e8f0;">Contenedor Adjunto</td>
-          <td style="padding: 8px 12px; font-family: 'Fira Code', monospace; color: #0f172a; border-bottom: 1px solid #e2e8f0;">${this.escapeHtml(mf.attachment_name)} (${this.escapeHtml(formattedEncSize)})</td>
-        </tr>
-        <tr style="background: #f8fafc;">
-          <td style="padding: 8px 12px; font-weight: 700; color: #475569; border-bottom: 1px solid #e2e8f0;">Documento / Activo Origen</td>
-          <td style="padding: 8px 12px; color: #0f172a; border-bottom: 1px solid #e2e8f0;">${this.escapeHtml(mf.original_name)} · Volumen original: ${this.escapeHtml(formattedOrigSize)} · Compresión Zstd: ${mf.compressed_zstd ? "ACTIVA" : "N/A"}</td>
-        </tr>
-        <tr>
-          <td style="padding: 8px 12px; font-weight: 700; color: #475569; border-bottom: 1px solid #e2e8f0;">Esquema de Protección</td>
-          <td style="padding: 8px 12px; color: #0f172a; border-bottom: 1px solid #e2e8f0;">${this.escapeHtml(mf.protection_scheme)}</td>
-        </tr>
-        <tr style="background: #f8fafc;">
-          <td style="padding: 8px 12px; font-weight: 700; color: #475569; border-bottom: 1px solid #e2e8f0;">Suite Criptográfica</td>
-          <td style="padding: 8px 12px; font-family: 'Fira Code', monospace; color: #065f46; font-weight: 700; border-bottom: 1px solid #e2e8f0;">${this.escapeHtml(mf.cipher_suite)}</td>
-        </tr>
-        <tr>
-          <td style="padding: 8px 12px; font-weight: 700; color: #475569; border-bottom: 1px solid #e2e8f0;">UUID de Contenedor</td>
-          <td style="padding: 8px 12px; font-family: 'Fira Code', monospace; color: #334155; border-bottom: 1px solid #e2e8f0;">${this.escapeHtml(mf.file_uuid)}</td>
-        </tr>
-        <tr style="background: #f8fafc;">
-          <td style="padding: 8px 12px; font-weight: 700; color: #475569; border-bottom: 1px solid #e2e8f0;">Firma Única de Autenticidad</td>
-          <td style="padding: 8px 12px; font-family: 'Fira Code', monospace; color: #047857; font-weight: 700; border-bottom: 1px solid #e2e8f0;">${this.escapeHtml(mf.signature)} [HMAC VERIFICADA]</td>
-        </tr>
-        <tr>
-          <td style="padding: 8px 12px; font-weight: 700; color: #475569; border-bottom: 1px solid #e2e8f0;">Raíz de Integridad Merkle</td>
-          <td style="padding: 8px 12px; font-family: 'Fira Code', monospace; font-size: 11px; word-break: break-all; color: #334155; border-bottom: 1px solid #e2e8f0;">${this.escapeHtml(mf.merkle_root)} (${mf.total_chunks} bloque/s AEAD)</td>
-        </tr>
-        <tr style="background: #f8fafc;">
-          <td style="padding: 8px 12px; font-weight: 700; color: #475569; border-bottom: 1px solid #e2e8f0;">Hash SHA-256 (Binario Cifrado)</td>
-          <td style="padding: 8px 12px; font-family: 'Fira Code', monospace; font-size: 11px; word-break: break-all; color: #0f172a; border-bottom: 1px solid #e2e8f0;">${this.escapeHtml(mf.sha256_ciphertext)}</td>
-        </tr>
-        <tr>
-          <td style="padding: 8px 12px; font-weight: 700; color: #475569;">Nodo Emisor / Huella MAC</td>
-          <td style="padding: 8px 12px; font-family: 'Fira Code', monospace; color: #334155;">${this.escapeHtml(mf.node_os)} · MAC ${this.escapeHtml(mf.node_mac)}</td>
-        </tr>
-      </tbody>
-    </table>
-
-    <div style="background: #fef2f2; border: 1.5px solid #ef4444; border-left: 6px solid #b91c1c; border-radius: 10px; padding: 14px 16px; color: #7f1d1d;">
-      <div style="font-size: 11px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.08em; color: #991b1b; margin-bottom: 6px;">
-        ⚠ ADVERTENCIA DE SEGURIDAD DE GRADO MILITAR · PROTOCOLO DE CUSTODIA Y NO REPUDIO
-      </div>
-      <ul style="margin: 0; padding-left: 18px; font-size: 12px; line-height: 1.55;">
-        <li style="margin-bottom: 6px;">
-          <strong>Separación Estricta de Canales (Out-of-Band Key Policy):</strong> Queda terminantemente prohibido incluir, responder o adjuntar en este hilo de correo la contraseña maestra, la frase de recuperación de 12 palabras o la sub-llave de firma (<code>sdr_signing.key</code>).
-        </li>
-        <li style="margin-bottom: 6px;">
-          <strong>Implicaciones de Compartir la Clave Criptográfica:</strong> La divulgación de la clave maestra o sub-llave derivada compromete de forma irreversible la confidencialidad presente y retroactiva de todos los activos custodiados bajo la misma bóveda, invalida las garantías criptográficas de <em>No Repudio</em> (ISO/IEC 27001 / ISO/IEC 24760-1) y asigna responsabilidad administrativa, técnica y legal directa al custodio titular.
-        </li>
-        <li>
-          <strong>Implicaciones de Compartir o Alterar el Archivo Adjunto:</strong> Este contenedor incorpora verificación pre-descifrado mediante firma única <code>sdr_sig_</code> y árbol Merkle; la alteración de un solo bit bloqueará su apertura y evidenciará manipulación. La redistribución, copia o reenvío de este archivo a terceros no autorizados constituye una vulneración de activos controlados registrada en bitácora forense.
-        </li>
-      </ul>
-    </div>
-  </div>
-</div><p><br></p>`.trim();
+      const bodyMarkdown = [
+        `### Despacho Auditado · ${mf.audit_id}`,
+        `**Emisión:** ${formattedDate} (${mf.generated_at_utc})`,
+        ``,
+        `Se adjunta el contenedor cifrado **\`${mf.attachment_name}\`** (${formattedEncSize}) generado desde la Bóveda de Claves Sandra (*${mf.original_name}*, ${formattedOrigSize}).`,
+        ``,
+        `- **Firma:** \`${mf.signature}\` (HMAC verificada)`,
+        `- **Suite:** \`${mf.cipher_suite}\` · ${mf.protection_scheme}`,
+        `- **SHA-256:** \`${mf.sha256_ciphertext}\``,
+        `- **Merkle:** \`${mf.merkle_root}\` (${mf.total_chunks} bloque/s)`,
+        `- **Nodo:** ${mf.node_os} · MAC ${mf.node_mac}`,
+        ``,
+        `> **Aviso de Seguridad:** No incluyas la clave maestra ni la llave de firma en este correo. Cualquier alteración del contenedor invalidará su firma y quedará registrada en bitácora.`,
+      ].join("\n");
 
       const draftPayload = {
         newMessage: {
@@ -2723,7 +2963,9 @@ export class KeysComponent implements OnInit, OnDestroy {
             },
           ],
         },
-        editorContent: bodyHtml,
+        editorMode: "md",
+        formatSource: bodyMarkdown,
+        editorContent: "",
       };
 
       localStorage.setItem(

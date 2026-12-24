@@ -35,10 +35,13 @@ pub async fn process_and_upload(
     let file_bytes = zstd::encode_all(&file_bytes[..], 3)
         .map_err(|e| format!("Error comprimiendo (zstd): {}", e))?;
 
-    // 4. Preparar Cabeceras de Seguridad (X-Device-Context, X-Timestamp, Web-API-key)
+    // 4. Preparar Cabeceras de Seguridad (X-Device-Context, X-Timestamp, Web-API-key, X-Signature)
+    let file_hash_unique = crate::sha256::Sha256Service::hash_bytes(&file_bytes);
     hash = crate::commands::api::resolve_connection_hash(&state, &ip, port, &hash);
     let (encoded_device_context, timestamp, secret) =
         crate::commands::api::compute_sandra_security_triplet(&hash)?;
+    let sig_message = format!("{}{}", file_hash_unique, timestamp);
+    let signature = crate::sha256::Sha256Service::hmac(&sig_message, &secret)?;
 
     let mut headers = reqwest::header::HeaderMap::new();
     if let Ok(hv) = encoded_device_context.parse() {
@@ -49,6 +52,9 @@ pub async fn process_and_upload(
     }
     if let Ok(hv) = secret.parse() {
         headers.insert("Web-API-key", hv);
+    }
+    if let Ok(hv) = signature.parse() {
+        headers.insert("X-Signature", hv);
     }
 
     if let Some(token) = temp_auth_token.filter(|t| !t.trim().is_empty()) {
@@ -87,9 +93,6 @@ pub async fn process_and_upload(
         .get("return")
         .and_then(|v| v.as_str())
         .unwrap_or("true");
-
-    // Calulcar Hash Único del Documento (SHA256) antes de subir
-    let file_hash_unique = crate::sha256::Sha256Service::hash_bytes(&file_bytes);
 
     let form = reqwest::multipart::Form::new()
         .text("identificador", identificador.to_string())

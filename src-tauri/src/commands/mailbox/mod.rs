@@ -350,3 +350,106 @@ pub fn delete_mailbox_message(state: State<DbState>, id: i64) -> Result<(), Stri
     repo.delete_message(id)
         .map_err(|e: rusqlite::Error| e.to_string())
 }
+
+#[tauri::command]
+pub fn set_mailbox_read(state: State<DbState>, id: i64, user_login: String) -> Result<usize, String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    let repo = MailboxRepository::new(&conn);
+    repo.set_read(id, &user_login.to_lowercase())
+        .map_err(|e: rusqlite::Error| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_mailbox_quarantine(
+    state: State<DbState>,
+    sid: String,
+    user_login: String,
+    quarantined: bool,
+) -> Result<usize, String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    let repo = MailboxRepository::new(&conn);
+    repo.set_quarantine(&sid, &user_login.to_lowercase(), quarantined)
+        .map_err(|e: rusqlite::Error| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_mailbox_index(state: State<DbState>, user_login: String) -> Result<Vec<MailboxIndexRow>, String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    let repo = MailboxRepository::new(&conn);
+    repo.get_index(&user_login.to_lowercase())
+        .map_err(|e: rusqlite::Error| e.to_string())
+}
+
+#[tauri::command]
+pub fn upsert_mailbox_message(
+    state: State<DbState>,
+    sid: String,
+    content: Option<String>,
+    author: Option<String>,
+    responsible: Option<String>,
+    direction: Option<String>,
+    user_login: Option<String>,
+    status: Option<String>,
+    tracking_info: Option<String>,
+    body_format: Option<String>,
+) -> Result<(), String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    let repo = MailboxRepository::new(&conn);
+    repo.upsert_by_sid(
+        &sid,
+        content,
+        author,
+        &status.unwrap_or_else(|| "Pending".to_string()),
+        &direction.unwrap_or_else(|| "inbox".to_string()),
+        responsible,
+        tracking_info,
+        user_login.map(|u| u.to_lowercase()),
+        body_format,
+    )
+    .map_err(|e: rusqlite::Error| e.to_string())
+}
+
+// --- Borradores de correo ---
+
+#[tauri::command]
+pub fn save_mail_draft(
+    state: State<DbState>,
+    user_login: String,
+    connection_hash: Option<String>,
+    subject: Option<String>,
+    payload_json: String,
+    editor_mode: Option<String>,
+) -> Result<(), String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    let repo = MailboxRepository::new(&conn);
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    repo.save_draft(
+        &user_login.to_lowercase(),
+        &connection_hash.unwrap_or_default(),
+        &subject.unwrap_or_default(),
+        &payload_json,
+        &editor_mode.unwrap_or_else(|| "html".to_string()),
+        &now,
+    )
+    .map_err(|e: rusqlite::Error| e.to_string())
+}
+
+#[tauri::command]
+pub fn list_mail_drafts(
+    state: State<DbState>,
+    user_login: String,
+    connection_hash: Option<String>,
+) -> Result<Vec<MailDraft>, String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    let repo = MailboxRepository::new(&conn);
+    repo.list_drafts(&user_login.to_lowercase(), &connection_hash.unwrap_or_default())
+        .map_err(|e: rusqlite::Error| e.to_string())
+}
+
+#[tauri::command]
+pub fn delete_mail_draft(state: State<DbState>, id: i64, user_login: String) -> Result<usize, String> {
+    let conn = state.0.lock().map_err(|e| e.to_string())?;
+    let repo = MailboxRepository::new(&conn);
+    repo.delete_draft(id, &user_login.to_lowercase())
+        .map_err(|e: rusqlite::Error| e.to_string())
+}

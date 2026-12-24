@@ -17,6 +17,8 @@ export interface MailboxMessage {
     created_at: string;
     updated_at: string;
     is_read: boolean;
+    quarantined?: boolean;
+    body_format?: string;
     direction?: 'inbox' | 'outbox';
     user_login?: string;
     attachments?: Array<{
@@ -83,6 +85,8 @@ export class SecurityService {
     private _isSyncing = new BehaviorSubject<boolean>(false);
     isSyncing$ = this._isSyncing.asObservable();
 
+    private _isManualsSyncing = false;
+
     private syncStatus = new BehaviorSubject<'idle' | 'syncing' | 'completed' | 'error'>('idle');
     public syncStatus$ = this.syncStatus.asObservable();
 
@@ -132,10 +136,14 @@ export class SecurityService {
         // Escucha global de refresco desde Rust (Remote Control o Sync Interno)
         listen('refresh-mailbox', async (event: any) => {
             console.log("[Service] Señal de refresco recibida de Rust:", event.payload);
-
-            // Despachar sonido doble de notificación (Refuerzo auditivo)
             this.playDoubleNotificationSound();
 
+            const payload = typeof event.payload === 'string' ? event.payload : String(event.payload || '');
+            const guid = payload.startsWith('UPD:') ? payload.slice(4).trim() : '';
+            if (guid) {
+                const handled = await this.fetchAndUpsertMessageByGuid(guid);
+                if (handled) { this._mailboxRefreshTrigger.next(guid); return; }
+            }
             this._mailboxRefreshTrigger.next(event.payload);
         });
     }
@@ -161,6 +169,30 @@ export class SecurityService {
 
     private playDoubleNotificationSound() {
         this.audioService.playSound('email');
+    }
+
+    private async fetchAndUpsertMessageByGuid(guid: string): Promise<boolean> {
+        try {
+            const conn = this.activeSyncConnection || this.utils.getLocalJson<any>('active_connection');
+            const author = this.activeSyncAuthor || this.utils.getLocalJson<any>('author_profile');
+            if (!conn?.ip_address || !conn?.port || !conn?.hash) return false;
+            const res: any = await invoke('api_get_request', {
+                ip: conn.ip_address,
+                port: Number(conn.port),
+                endpoint: `v1/api/sdc/message/${guid}`,
+                hash: conn.hash,
+                tempAuthToken: conn.jwt || null,
+            });
+            if (!res) return false;
+            const item = typeof res === 'string' ? JSON.parse(res) : (res.data ?? res);
+            const msg = item?.message_envelope ? item : (item?.result ?? item);
+            if (!msg) return false;
+            await this.processDownloadedMail(msg);
+            return true;
+        } catch (e) {
+            console.warn('[SecurityService] fetch dirigido UPD:guid falló, se usará refresh normal', e);
+            return false;
+        }
     }
 
     setSyncState(syncing: boolean, message: string = '', progress: number = 0, count: number = 0) {
@@ -202,6 +234,42 @@ export class SecurityService {
 
     async deleteMailboxMessage(id: number) {
         return invoke('delete_mailbox_message', { id });
+    }
+
+    async updateMailboxFullBySid(sid: string, status: string, content: string, trackingInfo?: string) {
+        return invoke('update_mailbox_full_by_sid', { sid, status, content, trackingInfo });
+    }
+
+    async upsertMailboxMessage(message: {
+        sid: string;
+        content?: string;
+        author?: string;
+        responsible?: string;
+        direction?: 'inbox' | 'outbox';
+        userLogin?: string;
+        status?: string;
+        trackingInfo?: string;
+        bodyFormat?: string;
+    }) {
+        return invoke('upsert_mailbox_message', {
+            sid: message.sid,
+            content: message.content ?? null,
+            author: message.author ?? null,
+            responsible: message.responsible ?? null,
+            direction: message.direction ?? null,
+            userLogin: message.userLogin ?? null,
+            status: message.status ?? null,
+            trackingInfo: message.trackingInfo ?? null,
+            bodyFormat: message.bodyFormat ?? null,
+        });
+    }
+
+    async setMailboxRead(id: number, userLogin: string) {
+        return invoke('set_mailbox_read', { id, userLogin: (userLogin || 'default').toLowerCase() });
+    }
+
+    async setMailboxQuarantine(sid: string, userLogin: string, quarantined: boolean) {
+        return invoke('set_mailbox_quarantine', { sid, userLogin: (userLogin || 'default').toLowerCase(), quarantined });
     }
 
     // --- Config ---
@@ -324,6 +392,7 @@ export class SecurityService {
             error: (err) => {
                 console.error("Error en streaming service:", err);
                 this.stopAmbientSyncSound();
+                this._isManualsSyncing = false;
                 this.setSyncState(false);
             },
             complete: async () => {
@@ -340,7 +409,8 @@ export class SecurityService {
                     this.stopAmbientSyncSound();
                     this.playSyncCompleteSound();
 
-                    setTimeout(() => this.setSyncState(false), 1200);
+                    this._isManualsSyncing = false;
+                setTimeout(() => this.setSyncState(false), 1200);
                 }
             }
         });
@@ -349,7 +419,7 @@ export class SecurityService {
     async startManualsSync(activeConnection: any, authorProfile: any) {
         console.log("[SecurityService] startManualsSync() invocado", { connectionHash: activeConnection?.hash, user: authorProfile?.usuario });
 
-        if (this._isSyncing.value || !activeConnection || !authorProfile?.usuario) {
+        if (this._isManualsSyncing || !activeConnection || !authorProfile?.usuario) {
             console.warn("[SecurityService] Sincronización de manuales rechazada: ya está sincronizando o faltan datos", {
                 isSyncing: this._isSyncing.value,
                 connection: !!activeConnection,
@@ -358,6 +428,7 @@ export class SecurityService {
             return;
         }
 
+        this._isManualsSyncing = true;
         this.setSyncState(true, 'Sincronizando Manuales...', 10, 0);
         this.startAmbientSyncSound();
 
@@ -414,6 +485,7 @@ export class SecurityService {
             error: (err) => {
                 console.error("[SecurityService] Error fatal en streaming de manuales:", err);
                 this.stopAmbientSyncSound();
+                this._isManualsSyncing = false;
                 this.setSyncState(false);
             },
             complete: () => {
@@ -434,70 +506,9 @@ export class SecurityService {
 
     // -- Private Helper Methods --
 
-    private syncAmbientOscillator: any = null;
-    private syncAmbientGain: any = null;
-
-    private startAmbientSyncSound() {
-        try {
-            const ctx = this.getAudioContext();
-            if (!ctx) return;
-
-            if (ctx.state === 'suspended') {
-                ctx.resume().catch(() => { });
-            }
-
-            if (this.syncAmbientOscillator) this.stopAmbientSyncSound();
-
-            const osc = ctx.createOscillator();
-            const osc2 = ctx.createOscillator();
-            const gain = ctx.createGain();
-
-            // Frecuencias para crear un 'drone' atmosférico elegante (espacial/tech)
-            osc.type = 'sine';
-            osc.frequency.setValueAtTime(65.41, ctx.currentTime); // C2
-
-            osc2.type = 'triangle';
-            osc2.frequency.setValueAtTime(130.81, ctx.currentTime); // C3
-
-            osc.connect(gain);
-            osc2.connect(gain);
-            gain.connect(ctx.destination);
-
-            // Fade-in extremadamente suave y volumen bajísimo
-            gain.gain.setValueAtTime(0, ctx.currentTime);
-            gain.gain.linearRampToValueAtTime(0.015, ctx.currentTime + 1.5);
-
-            osc.start();
-            osc2.start();
-
-            this.syncAmbientOscillator = [osc, osc2];
-            this.syncAmbientGain = gain;
-        } catch { }
-    }
-
-    private stopAmbientSyncSound() {
-        try {
-            if (!this.syncAmbientGain || !this.syncAmbientOscillator) return;
-            const ctx = this.getAudioContext();
-            if (!ctx) return;
-
-            // Elegante fade out
-            this.syncAmbientGain.gain.linearRampToValueAtTime(0, ctx.currentTime + 0.8);
-
-            const [o1, o2] = this.syncAmbientOscillator;
-
-            setTimeout(() => {
-                try { o1.stop(); o2.stop(); } catch { }
-            }, 1000);
-
-            this.syncAmbientOscillator = null;
-            this.syncAmbientGain = null;
-        } catch { }
-    }
-
-    private playSyncCompleteSound() {
-        this.audioService.playSound('success');
-    }
+    private startAmbientSyncSound() { this.audioService.startAmbient('mail-sync'); }
+    private stopAmbientSyncSound() { this.audioService.stopAmbient('mail-sync'); }
+    private playSyncCompleteSound() { this.audioService.playSound('success'); }
 
     private getMessageGuid(content: string): string | null {
         try {

@@ -16,3 +16,5 @@ pub mod window;
 pub mod secure_download;
 pub mod loader;
 pub mod biometrics;
+pub mod mail_guard;
+pub mod mail_audit;

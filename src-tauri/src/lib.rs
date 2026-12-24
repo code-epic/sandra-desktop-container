@@ -159,6 +159,20 @@ pub fn run() {
             commands::mailbox::delete_mailbox_message,
             commands::mailbox::ingest_secure_package,
             commands::mailbox::generate_secure_package,
+            commands::mailbox::set_mailbox_read,
+            commands::mailbox::set_mailbox_quarantine,
+            commands::mailbox::get_mailbox_index,
+            commands::mailbox::upsert_mailbox_message,
+            commands::mailbox::save_mail_draft,
+            commands::mailbox::list_mail_drafts,
+            commands::mailbox::delete_mail_draft,
+            // Mail Guard / Audit (Fase A correo seguro)
+            commands::mail_guard::inspect_document_header,
+            commands::mail_guard::scan_file_threats,
+            commands::mail_audit::record_mail_audit,
+            commands::mail_audit::list_mail_audit,
+            commands::mail_audit::purge_mail_audit,
+            commands::mail_audit::get_mail_audit_actions,
             // Security Module
             commands::security::get_security_config,
             commands::security::update_security_config,
@@ -227,7 +241,16 @@ pub fn run() {
             commands::keys::keys_explorer_stego_embed,
             commands::keys::keys_explorer_stego_extract,
             commands::keys::keys_explorer_audit_list,
-            commands::keys::keys_explorer_forensic_manifest
+            commands::keys::keys_explorer_forensic_manifest,
+            commands::keys::keys_export_share_key,
+            commands::keys::keys_external_list,
+            commands::keys::keys_external_import,
+            commands::keys::keys_external_delete,
+            commands::keys::keys_external_test_decrypt,
+            commands::keys::keys_recent_encrypted_list,
+            commands::keys::keys_explorer_delete_file,
+            commands::keys::keys_list_storage_drives,
+            commands::keys::keys_transfer_to_external_drive
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

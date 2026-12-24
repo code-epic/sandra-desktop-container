@@ -1,5 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Nunito:wght@300;400;600;700;800&display=swap');
-
 @font-face {
   font-family: 'Inter';
   src: url('assets/fonts/Inter-Regular.otf') format('opentype');
@@ -43,7 +41,7 @@
   --danger-color: #ef4444;
   --warning-color: #f59e0b;
   --success-color: #10b981;
-  --font-main: 'Inter', 'Nunito', sans-serif;
+  --font-main: 'Inter', sans-serif;
 }
 
 /* TEMA: VERDE PASTEL ELEGANTE (REFINADO SEGÚN IMAGEN) */
@@ -141,7 +139,7 @@ body.perf-low .bubbles {
   box-shadow: 
     0 4px 6px -1px rgba(0, 0, 0, 0.05), 
     0 10px 15px -3px rgba(0, 0, 0, 0.03) !important;
-  font-family: 'Inter', 'Nunito', sans-serif !important;
+  font-family: 'Inter', sans-serif !important;
   text-align: left !important;
   line-height: 1.3 !important;
   box-sizing: border-box !important;
@@ -304,7 +302,7 @@ body.perf-low .bubbles {
 body {
   margin: 0;
   padding: 0;
-  font-family: 'Nunito', 'Inter', sans-serif;
+  font-family: var(--font-main);
   font-size: 14px;
   line-height: 1.5;
   letter-spacing: -0.2px;

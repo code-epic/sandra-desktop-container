@@ -10,7 +10,17 @@ export type SoundEventType =
   | 'delete'
   | 'success'
   | 'chat'
-  | 'email';
+  | 'email'
+  | 'new_mail_priority'
+  | 'compose_send'
+  | 'attach_upload'
+  | 'attach_download'
+  | 'seal_verified'
+  | 'seal_failed'
+  | 'workflow_approve'
+  | 'workflow_reject'
+  | 'sync_start'
+  | 'validation_error';
 
 export type SoundPresetId = 'crystal' | 'warm' | 'soft_bell' | 'minimal';
 
@@ -87,48 +97,23 @@ export const SOUND_PRESET_OPTIONS: { id: SoundPresetId; label: string }[] = [
 ];
 
 export const SOUND_EVENT_METAS: SoundEventMeta[] = [
-  {
-    id: 'alert',
-    label: 'Alerta del Sistema',
-    description: 'Avisos importantes y notificaciones prioritarias.',
-    icon: 'fa-bell',
-  },
-  {
-    id: 'warning',
-    label: 'Advertencia (Warning)',
-    description: 'Precauciones, validaciones o límites próximos.',
-    icon: 'fa-exclamation-triangle',
-  },
-  {
-    id: 'error',
-    label: 'Error',
-    description: 'Fallos de conexión, autenticación o proceso.',
-    icon: 'fa-times-circle',
-  },
-  {
-    id: 'delete',
-    label: 'Borrar / Eliminar',
-    description: 'Confirmación acústica al eliminar elementos.',
-    icon: 'fa-trash-alt',
-  },
-  {
-    id: 'success',
-    label: 'Éxito / Completado',
-    description: 'Operaciones exitosas y sincronización lista.',
-    icon: 'fa-check-circle',
-  },
-  {
-    id: 'chat',
-    label: 'Mensajes de Texto',
-    description: 'Mensajes entrantes y envíos en el chat.',
-    icon: 'fa-comment-dots',
-  },
-  {
-    id: 'email',
-    label: 'Correo Electrónico',
-    description: 'Nuevos mensajes en el buzón seguro.',
-    icon: 'fa-envelope',
-  },
+  { id: 'email', label: 'Correo entrante', description: 'Nuevo mensaje en el buzón seguro.', icon: 'fa-envelope' },
+  { id: 'new_mail_priority', label: 'Correo prioritario', description: 'Workflow/action o remitente favorito.', icon: 'fa-envelope-open-text' },
+  { id: 'compose_send', label: 'Envío de correo', description: 'Confirmación de envío.', icon: 'fa-paper-plane' },
+  { id: 'attach_upload', label: 'Adjunto cargado', description: 'Carga de adjunto completada.', icon: 'fa-file-upload' },
+  { id: 'attach_download', label: 'Adjunto descargado', description: 'Descarga de adjunto completada.', icon: 'fa-file-download' },
+  { id: 'seal_verified', label: 'Sello verificado', description: 'Certificación/sello válido.', icon: 'fa-certificate' },
+  { id: 'seal_failed', label: 'Sello fallido', description: 'Sello ausente o inválido.', icon: 'fa-shield-virus' },
+  { id: 'workflow_approve', label: 'Workflow aprobado', description: 'Aprobación de flujo.', icon: 'fa-check-double' },
+  { id: 'workflow_reject', label: 'Workflow rechazado', description: 'Rechazo de flujo.', icon: 'fa-ban' },
+  { id: 'sync_start', label: 'Sincronización', description: 'Inicio/progreso de sync.', icon: 'fa-sync' },
+  { id: 'success', label: 'Éxito / Completado', description: 'Operaciones exitosas y sincronización lista.', icon: 'fa-check-circle' },
+  { id: 'validation_error', label: 'Error de validación', description: 'Bloqueo por validación/cabecera/amenaza.', icon: 'fa-exclamation-circle' },
+  { id: 'alert', label: 'Alerta del Sistema', description: 'Avisos importantes y notificaciones prioritarias.', icon: 'fa-bell' },
+  { id: 'warning', label: 'Advertencia (Warning)', description: 'Precauciones, validaciones o límites próximos.', icon: 'fa-exclamation-triangle' },
+  { id: 'error', label: 'Error', description: 'Fallos de conexión, autenticación o proceso.', icon: 'fa-times-circle' },
+  { id: 'delete', label: 'Borrar / Eliminar', description: 'Confirmación acústica al eliminar elementos.', icon: 'fa-trash-alt' },
+  { id: 'chat', label: 'Mensajes de Texto', description: 'Mensajes entrantes y envíos en el chat.', icon: 'fa-comment-dots' },
 ];
 
 const STORAGE_KEY = 'sdc_audio_settings';
@@ -178,6 +163,16 @@ export class AudioService {
         success: { enabled: true, preset: 'crystal' },
         chat: { enabled: true, preset: 'soft_bell' },
         email: { enabled: true, preset: 'soft_bell' },
+        new_mail_priority: { enabled: true, preset: 'crystal' },
+        compose_send: { enabled: true, preset: 'warm' },
+        attach_upload: { enabled: true, preset: 'minimal' },
+        attach_download: { enabled: true, preset: 'minimal' },
+        seal_verified: { enabled: true, preset: 'crystal' },
+        seal_failed: { enabled: true, preset: 'warm' },
+        workflow_approve: { enabled: true, preset: 'crystal' },
+        workflow_reject: { enabled: true, preset: 'warm' },
+        sync_start: { enabled: true, preset: 'minimal' },
+        validation_error: { enabled: true, preset: 'warm' },
       },
     };
   }
@@ -397,6 +392,8 @@ export class AudioService {
     }
   }
 
+  private ambientNodes = new Map<string, { oscs: OscillatorNode[]; gain: GainNode }>();
+
   private getAudioContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
     try {
@@ -413,6 +410,32 @@ export class AudioService {
     } catch {
       return null;
     }
+  }
+
+  startAmbient(id: string = 'mail-sync'): void {
+    if (!this.settings.soundsEnabled) return;
+    const ctx = this.getAudioContext(); if (!ctx) return;
+    if (this.ambientNodes.has(id)) return;
+    const osc = ctx.createOscillator();
+    const osc2 = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine'; osc.frequency.setValueAtTime(65.41, ctx.currentTime);
+    osc2.type = 'triangle'; osc2.frequency.setValueAtTime(130.81, ctx.currentTime);
+    gain.gain.setValueAtTime(0, ctx.currentTime);
+    gain.gain.linearRampToValueAtTime(0.015 * (this.settings.masterVolume ?? 0.75), ctx.currentTime + 1.5);
+    osc.connect(gain); osc2.connect(gain); gain.connect(ctx.destination);
+    osc.start(); osc2.start();
+    this.ambientNodes.set(id, { oscs: [osc, osc2], gain });
+  }
+
+  stopAmbient(id: string = 'mail-sync'): void {
+    const node = this.ambientNodes.get(id); if (!node) return;
+    const ctx = this.getAudioContext();
+    try {
+      if (ctx) node.gain.gain.linearRampToValueAtTime(0, ctx.currentTime + 0.8);
+      setTimeout(() => { try { node.oscs.forEach(o => o.stop()); } catch {} }, 1000);
+    } catch {}
+    this.ambientNodes.delete(id);
   }
 
   playSound(event: SoundEventType, forcePreview = false): void {
@@ -497,7 +520,59 @@ export class AudioService {
           { freq: scale(830.61), start: 0.12, duration: 0.16, type: 'sine', gain: 0.19 },
           { freq: scale(987.77), start: 0.24, duration: 0.28, type: 'sine', gain: 0.16 },
         ];
+      case 'new_mail_priority':
+        return [
+          { freq: scale(659.25), start: 0.0, duration: 0.12, type: 'sine', gain: 0.20 },
+          { freq: scale(987.77), start: 0.10, duration: 0.18, type: 'sine', gain: 0.22 },
+          { freq: scale(1318.5), start: 0.24, duration: 0.28, type: 'sine', gain: 0.16 },
+        ];
+      case 'compose_send':
+        return [
+          { freq: scale(880), endFreq: scale(220), start: 0.0, duration: 0.22, type: 'sine', gain: 0.16 },
+          { freq: scale(1174.66), start: 0.12, duration: 0.18, type: 'triangle', gain: 0.10 },
+        ];
+      case 'attach_upload':
+        return [
+          { freq: scale(440), start: 0.0, duration: 0.08, type: 'sine', gain: 0.14 },
+          { freq: scale(660), start: 0.07, duration: 0.12, type: 'sine', gain: 0.14 },
+        ];
+      case 'attach_download':
+        return [
+          { freq: scale(660), start: 0.0, duration: 0.08, type: 'sine', gain: 0.14 },
+          { freq: scale(440), start: 0.07, duration: 0.12, type: 'sine', gain: 0.14 },
+        ];
+      case 'seal_verified':
+        return [
+          { freq: scale(1046.5), start: 0.0, duration: 0.12, type: 'sine', gain: 0.16 },
+          { freq: scale(1318.5), start: 0.08, duration: 0.22, type: 'sine', gain: 0.14 },
+        ];
+      case 'seal_failed':
+        return [
+          { freq: scale(110), start: 0.0, duration: 0.25, type: 'triangle', gain: 0.18 },
+          { freq: scale(98), start: 0.10, duration: 0.25, type: 'triangle', gain: 0.14 },
+        ];
+      case 'workflow_approve':
+        return [
+          { freq: scale(523.25), start: 0.0, duration: 0.12, type: 'sine', gain: 0.16 },
+          { freq: scale(659.25), start: 0.08, duration: 0.12, type: 'sine', gain: 0.16 },
+          { freq: scale(783.99), start: 0.16, duration: 0.22, type: 'sine', gain: 0.18 },
+        ];
+      case 'workflow_reject':
+        return [
+          { freq: scale(392), start: 0.0, duration: 0.16, type: 'triangle', gain: 0.18 },
+          { freq: scale(349.23), start: 0.14, duration: 0.24, type: 'triangle', gain: 0.16 },
+        ];
+      case 'sync_start':
+        return [
+          { freq: scale(392), start: 0.0, duration: 0.18, type: 'sine', gain: 0.10 },
+        ];
+      case 'validation_error':
+        return [
+          { freq: scale(220), start: 0.0, duration: 0.09, type: 'triangle', gain: 0.2 },
+          { freq: scale(196), start: 0.12, duration: 0.18, type: 'triangle', gain: 0.18 },
+        ];
     }
+    return this.getPattern('alert', preset);
   }
 
   private scheduleSoundPattern(

@@ -75,6 +75,7 @@ pub(crate) fn resolve_connection_hash(
 pub(crate) fn get_auth_headers(
     hash: &str,
     temp_auth_token: Option<String>,
+    raw_body: &str,
 ) -> Result<reqwest::header::HeaderMap, String> {
     let mut headers = reqwest::header::HeaderMap::new();
     headers.insert(
@@ -83,6 +84,8 @@ pub(crate) fn get_auth_headers(
     );
 
     let (encoded_device_context, timestamp, secret) = compute_sandra_security_triplet(hash)?;
+    let sig_message = format!("{}{}", raw_body, timestamp);
+    let signature = crate::sha256::Sha256Service::hmac(&sig_message, &secret)?;
 
     if let Ok(hv) = encoded_device_context.parse() {
         headers.insert("X-Device-Context", hv);
@@ -92,6 +95,9 @@ pub(crate) fn get_auth_headers(
     }
     if let Ok(hv) = secret.parse() {
         headers.insert("Web-API-key", hv);
+    }
+    if let Ok(hv) = signature.parse() {
+        headers.insert("X-Signature", hv);
     }
 
     if let Some(token) = temp_auth_token.filter(|t| !t.trim().is_empty()) {
@@ -249,12 +255,13 @@ pub async fn api_post_raw_request(
         .build()
         .map_err(|e| format!("Client builder error: {}", e))?;
 
-    let headers = get_auth_headers(&hash, temp_auth_token)?;
+    let raw_body = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
+    let headers = get_auth_headers(&hash, temp_auth_token, &raw_body)?;
 
     client
         .post(&url)
         .headers(headers)
-        .json(&payload)
+        .body(raw_body)
         .send()
         .await
         .map_err(|e| format!("Network error: {}", e))
@@ -301,7 +308,7 @@ pub async fn api_get_raw_request(
         .build()
         .map_err(|e| format!("Client builder error: {}", e))?;
 
-    let headers = get_auth_headers(&hash, temp_auth_token)?;
+    let headers = get_auth_headers(&hash, temp_auth_token, "")?;
 
     client
         .get(&url)
@@ -377,7 +384,10 @@ pub async fn api_post_stream_request(
         .build()
         .map_err(|e| format!("Client builder error: {}", e))?;
 
+    let raw_body = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
     let (encoded_device_context, timestamp, secret) = compute_sandra_security_triplet(&hash)?;
+    let sig_message = format!("{}{}", raw_body, timestamp);
+    let signature = crate::sha256::Sha256Service::hmac(&sig_message, &secret)?;
 
     let mut headers = reqwest::header::HeaderMap::new();
     headers.insert(
@@ -397,9 +407,12 @@ pub async fn api_post_stream_request(
     if let Ok(hv) = secret.parse() {
         headers.insert("Web-API-key", hv);
     }
+    if let Ok(hv) = signature.parse() {
+        headers.insert("X-Signature", hv);
+    }
 
-    if let Some(token) = temp_auth_token {
-        if let Ok(hv) = format!("Bearer {}", token).parse() {
+    if let Some(token) = temp_auth_token.filter(|t| !t.trim().is_empty()) {
+        if let Ok(hv) = format!("Bearer {}", token.trim()).parse() {
             headers.insert(reqwest::header::AUTHORIZATION, hv);
         }
     }
@@ -407,7 +420,7 @@ pub async fn api_post_stream_request(
     let mut res = client
         .post(&url)
         .headers(headers)
-        .json(&payload)
+        .body(raw_body)
         .send()
         .await
         .map_err(|e| format!("Network error: {}", e))?;

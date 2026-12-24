@@ -733,6 +733,8 @@
    Pantalla desbloqueada
    ================================================================== */
 .keys-header {
+  position: relative;
+  z-index: 15;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1897,9 +1899,11 @@
   bottom: 28px;
   z-index: 2200;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
-  max-width: 380px;
+  max-width: min(440px, calc(100vw - 40px));
+  box-sizing: border-box;
+  overflow: hidden;
   padding: 12px 16px;
   border-radius: 12px;
   background: #ffffff;
@@ -1915,6 +1919,16 @@
 .keys-toast i {
   color: #2e7d32;
   font-size: 0.95rem;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.keys-toast span {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.4;
 }
 
 .keys-toast.toast-success {
@@ -2522,4 +2536,683 @@
   font-size: 0.74rem;
   line-height: 1.45;
   color: #64748b;
+}
+
+/* --- Banco de Llaves Externas --- */
+.external-keys-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.external-keys-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.ext-key-card,
+.ext-bank-list-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ext-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ext-card-head > i {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: #ecfdf5;
+  color: #10b981;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1rem;
+  flex-shrink: 0;
+}
+
+.ext-card-head h4 {
+  margin: 0;
+  font-size: 0.92rem;
+  color: #1e293b;
+}
+
+.ext-card-head span {
+  font-size: 0.76rem;
+  color: #64748b;
+}
+
+.ext-form-row,
+.ext-form-actions,
+.ext-tag-row,
+.ext-tag-actions,
+.ext-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ext-form-row .keys-input {
+  flex: 1;
+  min-width: 160px;
+}
+
+.ext-tag-row {
+  justify-content: space-between;
+}
+
+.ext-key-tag {
+  background: #eef2ff;
+  color: #3730a3;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  font-family: monospace;
+}
+
+.ext-json-preview {
+  margin: 8px 0 0;
+  padding: 10px;
+  border-radius: 10px;
+  background: #0f172a;
+  color: #e2e8f0;
+  font-size: 0.72rem;
+  max-height: 120px;
+  overflow: auto;
+}
+
+.ext-textarea {
+  width: 100%;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  padding: 10px 12px;
+  font-family: monospace;
+  font-size: 0.8rem;
+  box-sizing: border-box;
+  resize: vertical;
+  background: #f8faf9;
+  color: #263238;
+  transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
+}
+
+.ext-textarea:focus {
+  outline: none;
+  background: #ffffff;
+  border-color: var(--accent-primary, #2e7d32);
+  box-shadow: 0 0 0 3px rgba(46, 125, 50, 0.12);
+  transform: none !important;
+}
+
+.ext-upload-btn {
+  cursor: pointer;
+}
+
+.ext-hidden-file {
+  display: none;
+}
+
+.ext-match-pill {
+  background: #dcfce7;
+  color: #15803d;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+/* --- Documentos Cifrados Recientes & Transferencia Externa --- */
+.recent-encrypted-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.recent-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.recent-head-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.recent-head-left > i {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: #eef2ff;
+  color: #4f46e5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.recent-head-left h4 {
+  margin: 0;
+  font-size: 0.9rem;
+  color: #1e293b;
+}
+
+.recent-head-left span {
+  font-size: 0.75rem;
+  color: #64748b;
+}
+
+.recent-transfer-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.recent-opt-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #475569;
+  cursor: pointer;
+}
+
+.recent-opt-check.danger-opt {
+  color: #b91c1c;
+}
+
+.recent-list-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 210px;
+  overflow-y: auto;
+}
+
+.recent-file-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px solid #f1f5f9;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.recent-file-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.recent-file-info > i {
+  color: #10b981;
+  font-size: 1rem;
+  flex-shrink: 0;
+}
+
+.recent-file-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.recent-file-meta strong {
+  font-size: 0.82rem;
+  color: #0f172a;
+}
+
+.recent-tags-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.recent-tags-line small {
+  font-size: 0.7rem;
+  color: #64748b;
+  word-break: break-all;
+}
+
+.salt-tag {
+  background: #fef3c7;
+  color: #92400e;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  font-family: monospace;
+}
+
+.recent-file-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.recent-empty-hint {
+  font-size: 0.78rem;
+  color: #94a3b8;
+  padding: 4px 0;
+}
+
+/* --- Modal Transferencia a Unidad Externa --- */
+.transfer-includes-grid {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.transfer-includes-grid span {
+  background: #ecfdf5;
+  color: #065f46;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.transfer-section-label {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #475569;
+  margin-top: 4px;
+}
+
+.transfer-drives-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  max-height: 165px;
+  overflow-y: auto;
+}
+
+.drive-chip {
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1.5px solid #e2e8f0;
+  background: #f8fafc;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.drive-chip.selected {
+  border-color: #10b981;
+  background: #ecfdf5;
+}
+
+.drive-chip:hover {
+  border-color: #6ee7b7;
+  background: #f0fdf4;
+}
+
+.drive-chip.picker {
+  grid-column: 1 / -1;
+}
+
+body.theme-oscuro .drive-chip,
+body.theme-verde-mate .drive-chip {
+  background: rgba(30, 41, 59, 0.72);
+  border-color: rgba(148, 163, 184, 0.25);
+}
+
+body.theme-oscuro .drive-chip strong,
+body.theme-verde-mate .drive-chip strong {
+  color: #f1f5f9;
+}
+
+body.theme-oscuro .drive-chip.selected,
+body.theme-verde-mate .drive-chip.selected {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: #10b981;
+}
+
+.recent-panel .recent-list-grid {
+  max-height: 540px;
+}
+
+.drive-chip i {
+  font-size: 1rem;
+  color: #059669;
+  flex-shrink: 0;
+}
+
+.drive-chip div {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.drive-chip strong {
+  font-size: 0.8rem;
+  color: #0f172a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drive-chip small {
+  font-size: 0.69rem;
+  color: #64748b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* --- Normalización global de inputs, selects y textareas en Bóveda (sin zoom/saltos) --- */
+.keys-page input:not([type="checkbox"]):not([type="radio"]),
+.keys-page textarea,
+.keys-page select,
+.keys-modal-backdrop input:not([type="checkbox"]):not([type="radio"]),
+.keys-modal-backdrop textarea,
+.keys-modal-backdrop select,
+.sdc-modal-overlay input:not([type="checkbox"]):not([type="radio"]),
+.sdc-modal-overlay textarea,
+.sdc-modal-overlay select {
+  transform: none !important;
+  box-sizing: border-box;
+}
+
+.keys-page select,
+.keys-modal-backdrop select {
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid #e2e8f0;
+  background: #f8faf9;
+  color: #263238;
+  font-family: inherit;
+  font-size: 0.85rem;
+  outline: none;
+  transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
+}
+
+.keys-page select:focus,
+.keys-modal-backdrop select:focus {
+  background: #ffffff;
+  border-color: var(--accent-primary, #2e7d32);
+  box-shadow: 0 0 0 3px rgba(46, 125, 50, 0.12);
+}
+
+.sdc-transfer-card {
+  max-width: 540px;
+}
+
+.transfer-modal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  text-align: left;
+  margin-top: 16px;
+}
+
+.transfer-modal-form .keys-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.transfer-modal-form .keys-field label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #334155;
+}
+
+body.theme-oscuro .transfer-modal-form .keys-field label,
+body.theme-verde-mate .transfer-modal-form .keys-field label {
+  color: #cbd5e1;
+}
+
+.transfer-dest-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.transfer-dest-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.transfer-browse-btn {
+  flex-shrink: 0;
+  height: 40px;
+  padding: 0 14px;
+  white-space: nowrap;
+}
+
+.keys-circle-btn.active {
+  background: #ecfdf5;
+  color: #15803d;
+  border-color: #86efac;
+  box-shadow: 0 4px 12px rgba(21, 128, 61, 0.14);
+}
+
+.crypto-vault-copy-opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-top: 4px;
+  border-radius: 10px;
+  border: 1px dashed #86efac;
+  background: #f0fdf4;
+  cursor: pointer;
+  text-align: left;
+}
+
+.crypto-vault-copy-opt input {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+
+.crypto-vault-copy-opt span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.crypto-vault-copy-opt strong {
+  font-size: 0.8rem;
+  color: #166534;
+}
+
+.crypto-vault-copy-opt small {
+  font-size: 0.72rem;
+  color: #4d7c0f;
+}
+
+/* --- Overlay de progreso de transferencia (estilo Seguridad) --- */
+.fullscreen-sending-overlay-v22 {
+  position: fixed;
+  inset: 0;
+  z-index: 100050;
+  background: rgba(15, 23, 42, 0.58);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.overlay-content-v22 {
+  width: 100%;
+  max-width: 400px;
+  background: #ffffff;
+  border-radius: 20px;
+  padding: 32px 28px;
+  text-align: center;
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.spinner-container-v22 {
+  position: relative;
+  width: 68px;
+  height: 68px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.scanner-ring-v22 {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 3px solid #d1fae5;
+  border-top-color: #10b981;
+  animation: keys-spin-ring 1s linear infinite;
+}
+
+@keyframes keys-spin-ring {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.main-icon-v22 {
+  font-size: 1.55rem;
+  color: #059669;
+}
+
+.sending-title-v22 {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.sending-status-v22 {
+  margin: 0;
+  font-size: 0.82rem;
+  color: #475569;
+  min-height: 20px;
+}
+
+.progress-container-v22 {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.progress-bar-v22 {
+  height: 100%;
+  background: linear-gradient(90deg, #10b981, #059669);
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.progress-label-v22 {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #059669;
+}
+
+/* --- Botones circulares animados con tooltip en cabecera de Bóveda --- */
+.keys-circle-btn {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  color: #475569;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 0.9rem;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    background 0.2s ease, color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.keys-circle-btn:hover:not(:disabled) {
+  transform: translateY(-2px) scale(1.06);
+  background: #f0fdf4;
+  color: #15803d;
+  border-color: #bbf7d0;
+  box-shadow: 0 6px 14px rgba(21, 128, 61, 0.14);
+}
+
+.keys-circle-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.keys-circle-btn.danger:hover:not(:disabled) {
+  background: #fff5f5;
+  color: #dc2626;
+  border-color: #fecaca;
+  box-shadow: 0 6px 14px rgba(220, 38, 38, 0.14);
+}
+
+.keys-circle-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.keys-circle-btn[data-tooltip]::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%) translateY(-4px);
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: #1e293b;
+  color: #ffffff;
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.2);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+  z-index: 40;
+}
+
+.keys-circle-btn[data-tooltip]:hover::after {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
 }

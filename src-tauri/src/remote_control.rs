@@ -182,13 +182,13 @@ async fn request_ephemeral_ws_ticket(
         let base = format_authority(http_scheme, &clean_api_host, api_port);
         let ticket_url = format!("{}/v1/api/sandra_ws/ticket?userId={}", base, encoded_uid);
 
-        let headers = crate::commands::api::get_auth_headers(&config.secret_hash, Some(jwt.to_string()))
+        let headers = crate::commands::api::get_auth_headers(&config.secret_hash, Some(jwt.to_string()), "{}")
             .map_err(TicketError::Transient)?;
 
         match http_client
             .post(&ticket_url)
             .headers(headers)
-            .json(&serde_json::json!({}))
+            .body("{}")
             .send()
             .await
         {
@@ -727,6 +727,39 @@ fn handle_welcome_msg(app_handle: &AppHandle, json: &Value) {
     let _ = app_handle.emit("server-welcome", json);
 }
 
+/// Resuelve el login del usuario de la conexión activa (JWT o username) para segregación.
+fn resolve_active_user_login(app_handle: &AppHandle) -> Option<String> {
+    let state = app_handle.try_state::<DbState>()?;
+    let conn = state.0.lock().ok()?;
+    let (jwt, username): (Option<String>, Option<String>) = conn
+        .query_row(
+            "SELECT jwt, username FROM connections WHERE is_connected = 1 ORDER BY id DESC LIMIT 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .ok()
+        .flatten()?;
+
+    if let Some(token) = jwt.filter(|t| !t.trim().is_empty()) {
+        use base64::{engine::general_purpose, Engine as _};
+        if let Some(payload_b64) = token.split('.').nth(1) {
+            if let Ok(decoded) = general_purpose::STANDARD_NO_PAD.decode(payload_b64) {
+                if let Ok(val) = serde_json::from_slice::<Value>(&decoded) {
+                    let login = val["Usuario"]["usuario"]
+                        .as_str()
+                        .or(val["usuario"].as_str())
+                        .or(val["Login"].as_str());
+                    if let Some(l) = login.filter(|l| !l.trim().is_empty()) {
+                        return Some(l.to_lowercase());
+                    }
+                }
+            }
+        }
+    }
+    username.filter(|u| !u.trim().is_empty()).map(|u| u.to_lowercase())
+}
+
 fn handle_exec_fnx_msg(app_handle: &AppHandle, json: &Value) {
     let mut safe_json = json.clone();
     let status_str = safe_json["status"].as_str().map(|s| s.to_string());
@@ -788,17 +821,19 @@ fn handle_exec_fnx_msg(app_handle: &AppHandle, json: &Value) {
             show_native_notification(app_handle, "Ejecución de Tarea", body);
         }
 
+        let user_login = resolve_active_user_login(app_handle);
         if let Some(state) = app_handle.try_state::<DbState>() {
             if let Ok(conn) = state.0.lock() {
                 let _ = conn.execute(
-                    "INSERT INTO security_mailbox (sid, content, author, status, direction, tracking_info) 
-                     VALUES (?1, ?2, ?3, ?4, 'inbox', ?5)",
+                    "INSERT INTO security_mailbox (sid, content, author, status, direction, tracking_info, user_login) 
+                     VALUES (?1, ?2, ?3, ?4, 'inbox', ?5, ?6)",
                     (
                         sid,
                         content,
                         Some(from),
                         Some(db_status),
-                        Some(detail)
+                        Some(detail),
+                        user_login.as_deref()
                     ),
                 );
             }
@@ -857,17 +892,19 @@ fn handle_exec_fnx_track_msg(app_handle: &AppHandle, json: &Value) {
         let detail = safe_json["payload"].to_string();
         let db_status = if is_error { "Error" } else { "Completed" };
 
+        let user_login = resolve_active_user_login(app_handle);
         if let Some(state) = app_handle.try_state::<DbState>() {
             if let Ok(conn) = state.0.lock() {
                 let _ = conn.execute(
-                    "INSERT INTO security_mailbox (sid, content, author, status, direction, tracking_info) 
-                     VALUES (?1, ?2, ?3, ?4, 'inbox', ?5)",
+                    "INSERT INTO security_mailbox (sid, content, author, status, direction, tracking_info, user_login) 
+                     VALUES (?1, ?2, ?3, ?4, 'inbox', ?5, ?6)",
                     (
                         sid,
                         content,
                         Some(from),
                         Some(db_status),
-                        Some(detail)
+                        Some(detail),
+                        user_login.as_deref()
                     ),
                 );
             }

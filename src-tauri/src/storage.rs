@@ -256,6 +256,99 @@ pub fn init_tables(conn: &Connection) -> Result<(), String> {
     )
     .map_err(|e| e.to_string())?;
 
+    // Migraciones correo seguro (Fase A): metadatos de formato y cuarentena
+    let _ = conn.execute("ALTER TABLE security_mailbox ADD COLUMN body_format TEXT DEFAULT 'html'", []);
+    let _ = conn.execute("ALTER TABLE security_mailbox ADD COLUMN quarantined INTEGER DEFAULT 0", []);
+    let _ = conn.execute("ALTER TABLE security_mailbox ADD COLUMN content_pending INTEGER DEFAULT 0", []);
+    let _ = conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_security_mailbox_user ON security_mailbox(user_login, created_at DESC)",
+        [],
+    );
+
+    // Backfill seguro: filas huérfanas (user_login NULL) solo si hay un único usuario histórico
+    let distinct_users: i64 = conn
+        .query_row(
+            "SELECT COUNT(DISTINCT user_login) FROM security_mailbox WHERE user_login IS NOT NULL",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap_or(0);
+    if distinct_users == 1 {
+        let _ = conn.execute(
+            "UPDATE security_mailbox SET user_login = (
+                SELECT DISTINCT user_login FROM security_mailbox WHERE user_login IS NOT NULL LIMIT 1
+             ) WHERE user_login IS NULL",
+            [],
+        );
+    }
+
+    // Bitácora de auditoría del correo (append-only, DB principal)
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS mail_audit_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            guid TEXT,
+            action TEXT NOT NULL,
+            user_login TEXT NOT NULL,
+            connection_hash TEXT,
+            details TEXT,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )",
+        [],
+    )
+    .map_err(|e| e.to_string())?;
+    let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_mail_audit_guid ON mail_audit_log(guid)", []);
+    let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_mail_audit_user ON mail_audit_log(user_login, created_at DESC)", []);
+
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS mail_drafts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_login TEXT NOT NULL,
+            connection_hash TEXT,
+            subject TEXT,
+            payload_json TEXT,
+            editor_mode TEXT DEFAULT 'html',
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(user_login, connection_hash, subject)
+        )",
+        [],
+    )
+    .map_err(|e| e.to_string())?;
+
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS mail_audit_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            guid TEXT,
+            action TEXT NOT NULL,
+            user_login TEXT NOT NULL,
+            connection_hash TEXT,
+            details TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )",
+        [],
+    )
+    .map_err(|e| e.to_string())?;
+    let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_mail_audit_guid ON mail_audit_log(guid)", []);
+    let _ = conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_mail_audit_user ON mail_audit_log(user_login, created_at DESC)",
+        [],
+    );
+
+    // Borradores de correo multiformato
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS mail_drafts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_login TEXT NOT NULL,
+            connection_hash TEXT NOT NULL DEFAULT '',
+            subject TEXT NOT NULL DEFAULT '',
+            payload_json TEXT,
+            editor_mode TEXT DEFAULT 'html',
+            updated_at TEXT NOT NULL,
+            UNIQUE(user_login, connection_hash, subject)
+        )",
+        [],
+    )
+    .map_err(|e| e.to_string())?;
+
     // Security Config Table
     conn.execute(
         "CREATE TABLE IF NOT EXISTS security_config (
@@ -375,6 +468,35 @@ pub fn init_tables(conn: &Connection) -> Result<(), String> {
     let _ = conn.execute("ALTER TABLE biometric_vault ADD COLUMN connection_hash TEXT", []);
     let _ = conn.execute("ALTER TABLE biometric_vault ADD COLUMN ip_address TEXT", []);
     let _ = conn.execute("ALTER TABLE biometric_vault ADD COLUMN port INTEGER", []);
+
+    // Banco de llaves externas / compartidas entre pares (.sdr)
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS external_keys (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            label TEXT NOT NULL,
+            key_tag TEXT NOT NULL UNIQUE,
+            dek_hex TEXT NOT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )",
+        [],
+    )
+    .map_err(|e| e.to_string())?;
+
+    // Registro global de archivos cifrados recientes desde cualquier ubicación
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS recent_encrypted_files (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            file_name TEXT NOT NULL,
+            file_path TEXT NOT NULL UNIQUE,
+            original_name TEXT NOT NULL,
+            key_tag TEXT NOT NULL,
+            salt_hint TEXT NOT NULL,
+            size_bytes INTEGER DEFAULT 0,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )",
+        [],
+    )
+    .map_err(|e| e.to_string())?;
 
     Ok(())
 }

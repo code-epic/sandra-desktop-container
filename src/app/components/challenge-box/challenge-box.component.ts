@@ -2,6 +2,7 @@ import {
   Component,
   EventEmitter,
   Input,
+  OnInit,
   OnChanges,
   OnDestroy,
   Output,
@@ -31,12 +32,13 @@ export type ChallengeBoxState =
   templateUrl: './challenge-box.component.html',
   styleUrls: ['./challenge-box.component.css'],
 })
-export class ChallengeBoxComponent implements OnChanges, OnDestroy {
+export class ChallengeBoxComponent implements OnInit, OnChanges, OnDestroy {
   @Input() ip: string = '';
   @Input() port: number = 443;
   @Input() hash: string = '';
   @Input() verifyRemotely: boolean = true;
   @Input() compact: boolean = false;
+  @Input() autoValidate: boolean = true;
   @Input() label: string = 'Verificar sesión segura con Sandra Server';
 
   @Output() challengeVerified = new EventEmitter<ISandraChallengeModel>();
@@ -57,12 +59,21 @@ export class ChallengeBoxComponent implements OnChanges, OnDestroy {
     private cdr: ChangeDetectorRef,
   ) {}
 
+  ngOnInit(): void {
+    if (this.autoValidate && this.isTargetReady && this.state === 'idle') {
+      void this.onTriggerCheck();
+    }
+  }
+
   ngOnChanges(changes: SimpleChanges): void {
     if (
       (changes['ip'] && !changes['ip'].firstChange) ||
       (changes['port'] && !changes['port'].firstChange)
     ) {
       this.reset();
+      if (this.autoValidate && this.isTargetReady) {
+        void this.onTriggerCheck();
+      }
     }
   }
 

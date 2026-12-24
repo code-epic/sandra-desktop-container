@@ -4,8 +4,13 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Sandra Agent Antigravity - Boot Sequence</title>
-    <!-- Google Fonts -->
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        @font-face { font-family: 'Inter'; src: url('fonts/Inter-Regular.otf') format('opentype'); font-weight: 400; font-style: normal; }
+        @font-face { font-family: 'Inter'; src: url('fonts/Inter-SemiBold.otf') format('opentype'); font-weight: 600; font-style: normal; }
+        @font-face { font-family: 'Inter'; src: url('fonts/Inter-Bold.otf') format('opentype'); font-weight: 700; font-style: normal; }
+        @font-face { font-family: 'Fira Code'; src: url('fonts/FiraCode-Regular.woff2') format('woff2'); font-weight: 400; font-style: normal; }
+        @font-face { font-family: 'Fira Code'; src: url('fonts/FiraCode-Bold.woff2') format('woff2'); font-weight: 700; font-style: normal; }
+    </style>
     <style>
         :root {
             /* Palette from original styles.css */
@@ -35,7 +40,7 @@
             padding: 0;
             background: var(--bg-primary);
             color: var(--text-main);
-            font-family: 'Outfit', sans-serif;
+            font-family: 'Inter', system-ui, sans-serif;
             height: 100vh;
             display: flex;
             flex-direction: column;
@@ -139,7 +144,7 @@
             padding: 10px 14px;
             height: 60px;
             margin-bottom: 20px;
-            font-family: 'JetBrains Mono', monospace;
+            font-family: 'Fira Code', monospace;
             font-size: 0.68rem;
             text-align: left;
             overflow-y: auto;
@@ -183,7 +188,7 @@
             display: inline-block;
             margin-top: 8px;
             font-size: 0.75rem;
-            font-family: 'JetBrains Mono', monospace;
+            font-family: 'Fira Code', monospace;
             color: var(--accent);
             font-weight: 700;
         }

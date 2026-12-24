@@ -49,3 +49,30 @@ pub struct IngestReport {
     pub skipped: usize,
     pub errors: Vec<String>,
 }
+
+/// Fila ligera de índice del buzón (sin content) para listas.
+#[derive(Debug, Serialize)]
+pub struct MailboxIndexRow {
+    pub id: i64,
+    pub sid: Option<String>,
+    pub author: Option<String>,
+    pub responsible: Option<String>,
+    pub status: Option<String>,
+    pub is_read: bool,
+    pub direction: Option<String>,
+    pub created_at: Option<String>,
+    pub updated_at: Option<String>,
+    pub body_format: String,
+    pub quarantined: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MailDraft {
+    pub id: i64,
+    pub user_login: String,
+    pub connection_hash: String,
+    pub subject: String,
+    pub payload_json: Option<String>,
+    pub editor_mode: Option<String>,
+    pub updated_at: String,
+}

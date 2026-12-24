@@ -128,6 +128,27 @@
 
               <div class="section-divider-dotted"></div>
 
+              <div class="security-sub-section">
+                <div class="header-with-toggle">
+                  <h4><i class="fas fa-shield-alt"></i> Protección de Correo Seguro</h4>
+                </div>
+                <p class="hint-text-mini">Validaciones locales (sin internet) para documentos y adjuntos del buzón.</p>
+                <div class="input-group" style="margin-top:10px;">
+                  <label style="display:flex;align-items:center;gap:10px;cursor:pointer;">
+                    <input type="checkbox" [(ngModel)]="mailGuard.headerValidation" (change)="saveMailGuardConfig()">
+                    Validar cabeceras/magic-bytes (bloquea si el contenido no coincide con la extensión)
+                  </label>
+                </div>
+                <div class="input-group" style="margin-top:8px;">
+                  <label style="display:flex;align-items:center;gap:10px;cursor:pointer;">
+                    <input type="checkbox" [(ngModel)]="mailGuard.threatScan" (change)="saveMailGuardConfig()">
+                    Escanear código malicioso en adjuntos (bloqueo envío / cuarentena recepción)
+                  </label>
+                </div>
+              </div>
+
+              <div class="section-divider-dotted"></div>
+
 
               <!-- Sección: Cambio de Contraseña -->
               <div class="security-sub-section">

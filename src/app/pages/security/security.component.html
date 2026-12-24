@@ -20,13 +20,32 @@
     </button>
 </nav> -->
 
+<div class="top-right-toast-stack" *ngIf="topRightToasts.length > 0">
+    <div *ngFor="let toast of topRightToasts" class="top-right-toast" [ngClass]="'toast-' + toast.type">
+        <div class="toast-icon-wrap">
+            <i class="fas" [class.fa-exclamation-circle]="toast.type === 'error'"
+                [class.fa-exclamation-triangle]="toast.type === 'warning'"
+                [class.fa-check-circle]="toast.type === 'success'"
+                [class.fa-info-circle]="toast.type === 'info'"></i>
+        </div>
+        <div class="toast-body-wrap">
+            <strong>{{ toast.title }}</strong>
+            <span>{{ toast.message }}</span>
+        </div>
+        <button type="button" class="toast-close-btn" (click)="dismissTopRightToast(toast.id)">
+            <i class="fas fa-times"></i>
+        </button>
+    </div>
+</div>
+
 <div class="security-content">
 
-    <!-- MAILBOX TAB (Single Column View) -->
-    <div *ngIf="activeTab === 'mailbox'" class="tab-pane fade-in-up mailbox-single-container">
+    <!-- MAILBOX TAB (Panel único visual: Lista o Lector o Redacción) -->
+    <div *ngIf="activeTab === 'mailbox'" class="tab-pane fade-in-up mailbox-single-container two-pane"
+        [class.solo-list]="!selectedMessage && !isComposing" [class.compose-only]="isComposing || !!selectedMessage">
 
-        <!-- Message List View -->
-        <div *ngIf="!selectedMessage && !isComposing" class="mailbox-sidebar glass-card full-width fade-in">
+        <!-- Panel 1: Lista de mensajes (solo visible cuando no se lee ni redacta) -->
+        <div *ngIf="!isComposing && !selectedMessage" class="mailbox-sidebar glass-card mail-list-pane panel-digital-in">
             <div class="sidebar-toolbar">
                 <div class="toolbar-search">
                     <input type="text" [(ngModel)]="searchText" (ngModelChange)="resetPagination()"
@@ -125,8 +144,8 @@
             <!-- Message List Body (Gmail Style) -->
             <div class="msg-list-scroll gmail-view">
                 <div *ngFor="let msg of paginatedMessages" class="gmail-row" [ngClass]="getMessageClasses(msg)"
-                    [class.active]="highlightedMessage === msg" (click)="highlightMessage(msg)"
-                    (dblclick)="selectMessage(msg)">
+                    [class.active]="highlightedMessage === msg" [class.selected-row]="selectedMessage === msg"
+                    (click)="selectMessage(msg)">
 
                     <!-- Left: Checkbox & Actions -->
                     <div class="gmail-col-left">
@@ -218,8 +237,8 @@
             </div>
         </div>
 
-        <!-- Reading Pane / Compose View -->
-        <div *ngIf="selectedMessage || isComposing" class="mailbox-reading-pane glass-card full-width fade-in">
+        <!-- Panel 2: Lector / Compositor (único panel al leer o redactar) -->
+        <div *ngIf="selectedMessage || isComposing" class="mailbox-reading-pane glass-card mail-reader-pane panel-digital-in">
 
             <!-- NEW PREMIUM COMPOSE VIEW -->
             <div *ngIf="isComposing" class="compose-view fade-in">
@@ -430,10 +449,45 @@
                         </div>
                     </div>
                 </div>
+                <!-- Selector de formato del cuerpo -->
+                <div class="compose-mode-bar">
+                    <span class="mode-bar-label"><i class="fas fa-layer-group"></i> Formato</span>
+                    <button type="button" class="mode-chip" [class.active]="editorMode === 'html'" (click)="setEditorMode('html')">HTML</button>
+                    <button type="button" class="mode-chip" [class.active]="editorMode === 'md'" (click)="setEditorMode('md')">Markdown</button>
+                    <button type="button" class="mode-chip" [class.active]="editorMode === 'json'" (click)="setEditorMode('json')">JSON</button>
+                    <button type="button" class="mode-chip" [class.active]="editorMode === 'code'" (click)="setEditorMode('code')">Código</button>
+                    <span class="mode-bar-hint" *ngIf="editorMode !== 'html'">Pegue o escriba el contenido; se convertirá a HTML seguro al enviar.</span>
+                </div>
+
                 <!-- Contenteditable Editor -->
-                <div class="compose-body-editor">
+                <div class="compose-body-editor" *ngIf="editorMode === 'html'">
                     <div #editor contenteditable="true" class="rich-textarea" (input)="onEditorInput(editor.innerHTML)"
+                        (paste)="onComposePaste($event)"
                         [innerHTML]="editorInitialContent" placeholder="Escriba el detalle del reporte aquí...">
+                    </div>
+                </div>
+
+                <!-- Editor fuente (Markdown / JSON / Código) con vista previa -->
+                <div class="compose-body-editor format-editor-wrap" *ngIf="editorMode !== 'html'">
+                    <textarea class="format-source-input" [(ngModel)]="formatSource" (ngModelChange)="onFormatSourceInput()"
+                        spellcheck="false" [placeholder]="editorMode === 'md' ? '# Título&#10;Escriba Markdown...' : (editorMode === 'json' ? '{ &quot;clave&quot;: &quot;valor&quot; }' : 'Escriba el bloque de código...')"></textarea>
+                    <div class="format-preview" *ngIf="formatSource">
+                        <div class="format-preview-label"><i class="fas fa-eye"></i> Vista previa</div>
+                        <div class="format-preview-body" [innerHTML]="getFormatPreviewTrusted()"></div>
+                    </div>
+                </div>
+
+                <!-- Panel de validación pre-envío -->
+                <div class="validation-panel" *ngIf="showValidationPanel && hasValidationIssues">
+                    <div class="validation-header">
+                        <span><i class="fas fa-shield-halved"></i> Validación pre-envío</span>
+                        <button type="button" class="validation-close" (click)="showValidationPanel = false"><i class="fas fa-times"></i></button>
+                    </div>
+                    <div class="validation-item block" *ngFor="let c of validationBlocks">
+                        <i class="fas fa-ban"></i> <span>{{ c.message }}</span>
+                    </div>
+                    <div class="validation-item warn" *ngFor="let c of validationWarnings">
+                        <i class="fas fa-triangle-exclamation"></i> <span>{{ c.message }}</span>
                     </div>
                 </div>
 
@@ -453,6 +507,15 @@
                                     (click)="openCertificationDetails(att, $event)">
                                     <i class="fas fa-certificate"></i> CERTIFICADO
                                 </span>
+                                <span class="guard-tag block" *ngIf="att.guard?.blocks?.length">
+                                    <i class="fas fa-ban"></i> Bloqueado
+                                </span>
+                                <span class="guard-tag warn" *ngIf="att.guard && !att.guard.blocks?.length && att.guard.warnings?.length">
+                                    <i class="fas fa-triangle-exclamation"></i> Aviso
+                                </span>
+                                <span class="guard-tag ok" *ngIf="att.guard && att.guard.ok && !att.guard.warnings?.length">
+                                    <i class="fas fa-shield-halved"></i> {{ (att.extension === 'SDR' || att.extension === 'SDRPACK') ? 'Cifrado .SDR' : 'Verificado' }}
+                                </span>
                                 <span *ngIf="att.status === 'PENDING'" class="upload-status-info pending">
                                     <i class="fas fa-clock"></i> Pendiente
                                 </span>
@@ -462,9 +525,10 @@
                                 <span *ngIf="att.status === 'DONE'" class="upload-status-info success">
                                     <i class="fas fa-check-double"></i> Listo
                                 </span>
-                                <span *ngIf="att.status === 'ERROR'" class="upload-status-info error">
-                                    <i class="fas fa-exclamation-triangle"></i> Falló
-                                </span>
+                                <button type="button" *ngIf="att.status === 'ERROR'" class="upload-status-info error btn-retry-att"
+                                    (click)="retryAttachmentUpload(att, $event)" [title]="att.errorDetail || 'Reintentar carga'">
+                                    <i class="fas fa-redo-alt"></i> Falló (Reintentar)
+                                </button>
                             </span>
                         </div>
                         <i class="fas fa-times remove-att" (click)="newMessage.attachments.splice(i, 1)"
@@ -476,10 +540,10 @@
                 <div class="compose-footer-v17">
                     <div class="footer-row-flat">
                         <!-- Attachments -->
-                        <!-- <button class="btn-attachment-v4" (click)="attachFromPC()" title="Adjuntar desde PC">
-                                <i class="fas fa-paperclip"></i> Adjuntar
-                            </button> -->
-                        <button class="btn-attachment-v4 secure-v4" (click)="attachFromSecureViewer()"
+                        <button type="button" class="btn-attachment-v4" (click)="attachFromPC()" title="Adjuntar desde PC">
+                            <i class="fas fa-folder-open"></i> Adjuntar PC
+                        </button>
+                        <button type="button" class="btn-attachment-v4 secure-v4" (click)="attachFromSecureViewer()"
                             title="Adjuntar desde Visor Seguro">
                             <i class="fas fa-paperclip"></i> Visor Seguro
                         </button>
@@ -521,6 +585,23 @@
 
             <!-- Detail View (Wrapped in *ngIf) - Hidden when composing to avoid separate sections -->
             <div *ngIf="selectedMessage && !isComposing" class="msg-detail-view fade-in">
+                <div class="reading-pane-toolbar reader-back-toolbar">
+                    <button type="button" class="btn-back-mailbox-v2" (click)="backToMailbox()">
+                        <i class="fas fa-arrow-left"></i> Volver a Bandeja
+                    </button>
+                </div>
+
+                <!-- BANNER DE CUARENTENA -->
+                <div class="quarantine-banner fade-in" *ngIf="selectedMessage.quarantined">
+                    <div class="quarantine-icon"><i class="fas fa-biohazard"></i></div>
+                    <div class="quarantine-text">
+                        <strong>Mensaje en cuarentena</strong>
+                        <span>Se detectaron amenazas en los adjuntos. La descarga está restringida hasta su liberación auditada.</span>
+                    </div>
+                    <button type="button" class="quarantine-release" (click)="releaseQuarantine(selectedMessage)">
+                        <i class="fas fa-unlock"></i> Liberar cuarentena
+                    </button>
+                </div>
 
                 <!-- WORKFLOW / THREAD VIEW -->
                 <div *ngIf="parsedContent?.workflow" class="workflow-thread-view fade-in"
@@ -611,9 +692,7 @@
                             </div>
                             
                             <div class="forum-card-body" *ngIf="isBaseNodeExpanded || !(parsedContent?.hilos?.length > 0)">
-                                <div class="f-content"
-                                    [innerHTML]="getSafeHtml(parsedContent?.message_envelope?.body || parsedContent?.payload?.body_content || selectedMessage.content)">
-                                </div>
+                                <div class="f-content" [innerHTML]="renderMessageBody()"></div>
 
                                 <!-- ATTACHMENTS FOR BASE NODE -->
                                 <ng-container
@@ -729,6 +808,22 @@
                             <div class="trace-label">LOG DE EJECUCIÓN / METADATA</div>
                             <pre class="trace-log-content">{{ selectedMessage.tracking_info }}</pre>
                         </div>
+
+                        <!-- Bitácora de auditoría del correo (append-only) -->
+                        <div class="trace-log-section audit-timeline-section">
+                            <div class="trace-label">BITÁCORA DE AUDITORÍA</div>
+                            <div class="audit-empty" *ngIf="auditLoading">
+                                <i class="fas fa-circle-notch fa-spin"></i> Cargando eventos...
+                            </div>
+                            <div class="audit-empty" *ngIf="!auditLoading && auditTimeline.length === 0">
+                                Sin eventos registrados para este mensaje.
+                            </div>
+                            <div class="audit-row" *ngFor="let ev of auditTimeline">
+                                <span class="audit-action">{{ translateAuditAction(ev.action) }}</span>
+                                <span class="audit-user">{{ ev.user_login }}</span>
+                                <span class="audit-time">{{ ev.created_at | date:'medium' }}</span>
+                            </div>
+                        </div>
                     </div>
 
                     <div class="detail-header">
@@ -818,9 +913,10 @@
                             <!-- Case A: Clean Mail Render (V23/V22) -->
                             <div *ngIf="parsedContent?.message_envelope?.body || parsedContent?.payload?.body_content"
                                 class="msg-content-html fade-in">
-                                <div
-                                    [innerHTML]="getSafeHtml(parsedContent?.message_envelope?.body || parsedContent?.payload?.body_content)">
+                                <div class="msg-body-format-tag" [ngClass]="mailBodyFormat" *ngIf="mailBodyFormat !== 'html'">
+                                    <i class="fas fa-layer-group"></i> Cuerpo renderizado desde {{ mailBodyFormat.toUpperCase() }}
                                 </div>
+                                <div [innerHTML]="renderMessageBody()"></div>
                             </div>
 
                             <!-- Case B: Structured JSON Explorer (Fallback for config/metadata JSON) -->
@@ -1321,43 +1417,33 @@
     </div>
 
 
-    <!-- Modal Confirmación Eliminar (Elegante) -->
-    <div class="modal-overlay" *ngIf="showDeleteModal">
-        <div class="modal-card activity-modal fade-in-up">
-            <div class="modal-body-clean">
-                <div class="modal-visual-header matte-green-header">
-                    <div class="icon-pulse-wrapper matte-green-pulse">
-                        <i class="fas fa-trash-alt"></i>
-                    </div>
-                </div>
+    <!-- Modal Confirmación Eliminar (Moderno SDC) -->
+    <div class="sdc-modal-overlay z-top" *ngIf="showDeleteModal" (click)="cancelDelete()">
+        <div class="sdc-modal-card" (click)="$event.stopPropagation()">
+            <div class="sdc-modal-orb tone-danger">
+                <span class="sdc-orb-ring"></span>
+                <i class="fas fa-trash-alt"></i>
+            </div>
 
-                <h3 class="modal-title-clean">
-                    {{ deleteType === 'messages' ? 'Eliminar Registros' : 'Eliminar Ruta Proxy' }}
-                </h3>
+            <h3 class="sdc-modal-title">
+                {{ deleteType === 'messages' ? 'Eliminar Registros' : 'Eliminar Ruta Proxy' }}
+            </h3>
 
-                <p class="modal-msg-clean" *ngIf="deleteType === 'messages'">
-                    ¿Estás seguro de eliminar <strong>{{ messagesToDelete.length }}</strong> registro(s) de
-                    seguridad?
-                    <br><span class="sub-text">Esta acción es irreversible y eliminará la trazabilidad asociada
-                        a este
-                        requerimiento.</span>
-                </p>
+            <p class="sdc-modal-subtitle" *ngIf="deleteType === 'messages'">
+                ¿Estás seguro de eliminar <strong>{{ messagesToDelete.length }}</strong> registro(s) de seguridad? Esta acción es irreversible.
+            </p>
 
-                <p class="modal-msg-clean" *ngIf="deleteType === 'route'">
-                    ¿Estás seguro de eliminar la ruta <strong>{{ routeToDelete?.route_path }}</strong>?
-                    <br><span class="sub-text">Esta acción eliminará el mapeo del proxy y podría afectar la
-                        conectividad
-                        hacia el destino.</span>
-                </p>
+            <p class="sdc-modal-subtitle" *ngIf="deleteType === 'route'">
+                ¿Estás seguro de eliminar la ruta <strong>{{ routeToDelete?.route_path }}</strong>? Podría afectar la conectividad hacia el destino.
+            </p>
 
-                <div class="modal-actions-spread">
-                    <button class="btn-modal-confirm-matte" (click)="confirmDelete()">
-                        Eliminar
-                    </button>
-                    <button class="btn-modal-cancel" (click)="cancelDelete()">
-                        Cancelar
-                    </button>
-                </div>
+            <div class="sdc-modal-actions">
+                <button type="button" class="sdc-btn-danger" (click)="confirmDelete()">
+                    <i class="fas fa-trash-alt"></i> Eliminar
+                </button>
+                <button type="button" class="sdc-btn-ghost" (click)="cancelDelete()">
+                    Cancelar
+                </button>
             </div>
         </div>
     </div>
@@ -1470,24 +1556,24 @@
         </div>
     </div>
 
-    <!-- CONTACT DELETE CONFIRM MODAL -->
-    <div class="modal-overlay" *ngIf="showDeleteContactModal">
-        <div class="modal-card activity-modal fade-in-up">
-            <div class="modal-body-clean">
-                <div class="modal-visual-header error-header">
-                    <div class="icon-pulse-wrapper error-pulse">
-                        <i class="fas fa-user-times"></i>
-                    </div>
-                </div>
-                <h3 class="modal-title-clean">Eliminar Contacto</h3>
-                <p class="modal-msg-clean">
-                    ¿Está seguro de eliminar al contacto <strong>{{ contactToDelete?.user_name }}</strong>?
-                    <br><span class="sub-text">Esta acción eliminará el registro del directorio local.</span>
-                </p>
-                <div class="modal-actions-spread">
-                    <button class="btn-modal-confirm" (click)="executeDeleteContact()">Eliminar</button>
-                    <button class="btn-modal-cancel" (click)="showDeleteContactModal = false">Cancelar</button>
-                </div>
+    <!-- CONTACT DELETE CONFIRM MODAL (Moderno SDC) -->
+    <div class="sdc-modal-overlay z-top" *ngIf="showDeleteContactModal" (click)="showDeleteContactModal = false">
+        <div class="sdc-modal-card" (click)="$event.stopPropagation()">
+            <div class="sdc-modal-orb tone-danger">
+                <span class="sdc-orb-ring"></span>
+                <i class="fas fa-user-times"></i>
+            </div>
+            <h3 class="sdc-modal-title">Eliminar Contacto</h3>
+            <p class="sdc-modal-subtitle">
+                ¿Está seguro de eliminar al contacto <strong>{{ contactToDelete?.user_name }}</strong> del directorio local?
+            </p>
+            <div class="sdc-modal-actions">
+                <button type="button" class="sdc-btn-danger" (click)="executeDeleteContact()">
+                    <i class="fas fa-user-times"></i> Eliminar
+                </button>
+                <button type="button" class="sdc-btn-ghost" (click)="showDeleteContactModal = false">
+                    Cancelar
+                </button>
             </div>
         </div>
     </div>
@@ -1701,94 +1787,86 @@
         </div>
     </div>
 
+<div class="sdc-modal-overlay z-top" *ngIf="showSendConfirmModal" (click)="cancelSend()">
+    <div class="sdc-modal-card" (click)="$event.stopPropagation()">
+        <div class="sdc-modal-orb tone-info">
+            <span class="sdc-orb-ring"></span>
+            <i class="fas fa-paper-plane"></i>
+        </div>
+        <h3 class="sdc-modal-title">Confirmar Envío</h3>
+        <p class="sdc-modal-subtitle">
+            ¿Está seguro que desea enviar este reporte de seguridad? Se notificará a <strong>{{ newMessage.selectedRecipients.join(', ') }}</strong>.
+        </p>
+        <div class="sdr-send-options-box" *ngIf="hasSdrAttachments">
+            <div class="sdr-send-title"><i class="fas fa-shield-halved"></i> Documento cifrado (.SDR) detectado</div>
+            <label class="sdr-radio-opt">
+                <input type="radio" name="sdrMode" value="keep_encrypted" [(ngModel)]="sendSdrMode" />
+                <span><strong>Conservar cifrado .SDR</strong> (adjunta código/llave en el JSON del correo)</span>
+            </label>
+            <label class="sdr-radio-opt">
+                <input type="radio" name="sdrMode" value="decrypt_before_send" [(ngModel)]="sendSdrMode" />
+                <span><strong>Descifrar antes de enviar</strong> (envía el archivo original sin capa .SDR)</span>
+            </label>
+            <label class="sdr-key-check" *ngIf="sendSdrMode === 'keep_encrypted'">
+                <input type="checkbox" [(ngModel)]="includeSdrKeyInMailJson" />
+                <span>Incluir atributo <code>encryption_key</code> en el JSON del correo</span>
+            </label>
+        </div>
+        <div class="sdc-modal-actions">
+            <button type="button" class="sdc-btn-emerald" (click)="confirmSend()">
+                <i class="fas fa-paper-plane"></i> Enviar Ahora
+            </button>
+            <button type="button" class="sdc-btn-ghost" (click)="cancelSend()">Revisar</button>
+        </div>
+    </div>
 </div>
 
+<!-- Modal Error de Envío (Moderno SDC) -->
+<div class="sdc-modal-overlay z-top" *ngIf="showErrorModal" (click)="closeErrorModal()">
+    <div class="sdc-modal-card" (click)="$event.stopPropagation()">
+        <div class="sdc-modal-orb tone-danger">
+            <span class="sdc-orb-ring"></span>
+            <i class="fas fa-exclamation-triangle"></i>
+        </div>
+        <h3 class="sdc-modal-title">SandraDC</h3>
+        <p class="sdc-modal-subtitle is-error">{{ errorMessage }}</p>
+        <div class="sdc-modal-actions">
+            <button type="button" class="sdc-btn-danger" (click)="closeErrorModal()">Entendido</button>
+        </div>
+    </div>
+</div>
 
-<div class="modal-overlay" *ngIf="showSendConfirmModal">
-    <div class="modal-card activity-modal fade-in-up">
-        <div class="modal-body-clean">
-            <div class="modal-visual-header info-header">
-                <div class="icon-pulse-wrapper info-pulse">
-                    <i class="fas fa-paper-plane text-primary"></i>
-                </div>
+<!-- Modal Re-Autenticación (403 Handling - Moderno SDC) -->
+<div class="sdc-modal-overlay z-top" *ngIf="showReauthModal" (click)="cancelReauth()">
+    <div class="sdc-modal-card" (click)="$event.stopPropagation()">
+        <div class="sdc-modal-orb tone-amber">
+            <span class="sdc-orb-ring"></span>
+            <i class="fas fa-user-lock"></i>
+        </div>
+        <h3 class="sdc-modal-title">Validación de Identidad</h3>
+        <p class="sdc-modal-subtitle">{{ errorMessage }}</p>
+
+        <div class="auth-form-v5">
+            <div class="reauth-input-group">
+                <i class="fas fa-user"></i>
+                <input type="text" [(ngModel)]="reauthUsername" placeholder="Nombre de Usuario" class="reauth-input">
             </div>
-            <h3 class="modal-title-clean">Confirmar Envío</h3>
-            <p class="modal-msg-clean">
-                ¿Está seguro que desea enviar este reporte de seguridad?
-                <br><span class="sub-text">Se generará una firma digital única y se notificará a
-                    <strong>{{ newMessage.selectedRecipients.join(', ') }}</strong>.</span>
-            </p>
-            <div class="modal-actions-spread">
-                <button class="btn-modal-confirm primary" (click)="confirmSend()">Enviar
-                    Ahora</button>
-                <button class="btn-modal-cancel" (click)="cancelSend()">Revisar</button>
+            <div class="reauth-input-group">
+                <i class="fas fa-key"></i>
+                <input type="password" [(ngModel)]="reauthPassword" placeholder="Contraseña de Acceso"
+                    class="reauth-input" (keyup.enter)="retryAfterAuth()">
             </div>
         </div>
-        <!-- Modal Error de Envío (Estilo SandraDC Premium) -->
-        <div class="modal-overlay" *ngIf="showErrorModal">
-            <div class="modal-card activity-modal error-v5 fade-in-up">
-                <div class="modal-body-clean">
-                    <div class="modal-visual-header error-v5-header">
-                        <div class="error-folder-icon">
-                            <i class="fas fa-folder-open"></i>
-                        </div>
-                    </div>
 
-                    <h3 class="modal-title-v5">SandraDC</h3>
-
-                    <p class="modal-msg-clean v5-error-text">
-                        {{ errorMessage }}
-                    </p>
-
-                    <div class="modal-actions-v5">
-                        <button class="btn-error-ok" (click)="closeErrorModal()">
-                            OK
-                        </button>
-                    </div>
-                </div>
-            </div>
-            <!-- Modal Re-Autenticación (403 Handling) -->
-            <div class="modal-overlay" *ngIf="showReauthModal">
-                <div class="modal-card auth-reauth-modal fade-in-up">
-                    <div class="modal-body-clean">
-                        <div class="modal-visual-header auth-header-v5">
-                            <div class="auth-lock-icon">
-                                <i class="fas fa-user-lock"></i>
-                            </div>
-                        </div>
-
-                        <h3 class="modal-title-v5">Validación de Identidad</h3>
-
-                        <p class="modal-msg-clean v5-reauth-text">
-                            {{ errorMessage }}
-                        </p>
-
-                        <div class="auth-form-v5">
-                            <div class="reauth-input-group">
-                                <i class="fas fa-user"></i>
-                                <input type="text" [(ngModel)]="reauthUsername" placeholder="Nombre de Usuario"
-                                    class="reauth-input">
-                            </div>
-                            <div class="reauth-input-group">
-                                <i class="fas fa-key"></i>
-                                <input type="password" [(ngModel)]="reauthPassword" placeholder="Contraseña de Acceso"
-                                    class="reauth-input" (keyup.enter)="retryAfterAuth()">
-                            </div>
-                        </div>
-
-                        <div class="modal-actions-v5 stacked">
-                            <button class="btn-reauth-confirm" (click)="retryAfterAuth()"
-                                [disabled]="!reauthUsername || !reauthPassword">
-                                Desbloquear y Re-intentar
-                            </button>
-                            <button class="btn-reauth-cancel" (click)="cancelReauth()">
-                                Cancelar
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            </div>
+        <div class="sdc-modal-actions">
+            <button type="button" class="sdc-btn-emerald" (click)="retryAfterAuth()"
+                [disabled]="!reauthUsername || !reauthPassword">
+                <i class="fas fa-unlock-alt"></i> Desbloquear y Reintentar
+            </button>
+            <button type="button" class="sdc-btn-ghost" (click)="cancelReauth()">Cancelar</button>
         </div>
+    </div>
+</div>
 
         <!-- Fullscreen Sending Overlay V22 -->
         <div class="fullscreen-sending-overlay-v22" *ngIf="isSending">
@@ -1873,4 +1951,73 @@
 
     </div> <!-- security-content -->
 
-</div>
+    <!-- CEREMONIA DE DESENCRIPTADO .SDR (Fuera de security-content para evitar recorte de stacking) -->
+    <div class="sdr-ceremony-overlay" *ngIf="sdrCeremonyModal.show" (click)="closeSdrCeremony()">
+        <div class="sdr-ceremony-card" (click)="$event.stopPropagation()">
+            <div class="sdr-ceremony-badge" [class.badge-foreign]="sdrCeremonyModal.isForeignVault">
+                <i class="fas" [class.fa-key]="!sdrCeremonyModal.isForeignVault" [class.fa-user-shield]="sdrCeremonyModal.isForeignVault"></i>
+            </div>
+            <h3>Ceremonia de Bóveda (.SDR)</h3>
+            <p class="sdr-ceremony-sub">
+                {{ sdrCeremonyModal.step === 'unlock'
+                    ? (sdrCeremonyModal.vaultUnlocked
+                        ? 'La bóveda está abierta. ¿Deseas desencriptar, registrar traza y abrir este documento .SDR?'
+                        : 'La bóveda está cerrada. Ingresa tu clave si deseas desencriptar, registrar traza y abrir este documento .SDR.')
+                    : 'Contenido desencriptado y traza registrada correctamente.' }}
+            </p>
+
+            <div class="sdr-meta-box">
+                <div class="sdr-meta-row">
+                    <span>Archivo</span>
+                    <strong>{{ sdrCeremonyModal.fileName }}</strong>
+                </div>
+                <div class="sdr-meta-row" *ngIf="sdrCeremonyModal.signatureInfo">
+                    <span>Firma</span>
+                    <code>{{ sdrCeremonyModal.signatureInfo }}</code>
+                </div>
+            </div>
+
+            <div class="sdr-foreign-alert" *ngIf="sdrCeremonyModal.isForeignVault">
+                <i class="fas fa-exclamation-triangle"></i>
+                <span>Documento firmado por otra bóveda. Si tu clave actual no coincide, ábrelo en el <strong>Explorador de Bóveda</strong> para gestionar su clave.</span>
+            </div>
+
+            <div class="sdr-pass-group" *ngIf="sdrCeremonyModal.step === 'unlock' && !sdrCeremonyModal.vaultUnlocked">
+                <label>Clave de Bóveda</label>
+                <div class="sdr-pass-wrap">
+                    <input [type]="sdrCeremonyModal.showPassphrase ? 'text' : 'password'"
+                        [(ngModel)]="sdrCeremonyModal.passphrase"
+                        placeholder="Ingresa la clave maestra de tu bóveda..."
+                        (keyup.enter)="executeSdrCeremony()" />
+                    <button type="button" (click)="sdrCeremonyModal.showPassphrase = !sdrCeremonyModal.showPassphrase">
+                        <i class="fas" [class.fa-eye]="!sdrCeremonyModal.showPassphrase" [class.fa-eye-slash]="sdrCeremonyModal.showPassphrase"></i>
+                    </button>
+                </div>
+            </div>
+
+            <div class="sdr-error-msg" *ngIf="sdrCeremonyModal.errorMsg">
+                <i class="fas fa-times-circle"></i> {{ sdrCeremonyModal.errorMsg }}
+            </div>
+
+            <div class="sdr-ceremony-actions" *ngIf="sdrCeremonyModal.step === 'unlock'">
+                <button type="button" class="btn-sdr-primary" (click)="executeSdrCeremony()" [disabled]="sdrCeremonyModal.isProcessing">
+                    <i class="fas" [class.fa-unlock-alt]="!sdrCeremonyModal.isProcessing" [class.fa-spinner]="sdrCeremonyModal.isProcessing" [class.fa-spin]="sdrCeremonyModal.isProcessing"></i>
+                    {{ sdrCeremonyModal.isProcessing ? 'Desencriptando...' : 'Desencriptar y Trazar' }}
+                </button>
+                <button type="button" class="btn-sdr-explorer" (click)="goToVaultExplorer()">
+                    <i class="fas fa-folder-open"></i> Explorador
+                </button>
+                <button type="button" class="btn-sdr-cancel" (click)="closeSdrCeremony()">Cancelar</button>
+            </div>
+
+            <div class="sdr-ceremony-actions" *ngIf="sdrCeremonyModal.step === 'done'">
+                <button type="button" class="btn-sdr-primary" (click)="openDecryptedSdrFile()">
+                    <i class="fas fa-eye"></i> Abrir Archivo
+                </button>
+                <button type="button" class="btn-sdr-explorer" (click)="goToVaultExplorer()">
+                    <i class="fas fa-folder-open"></i> Ir al Explorador
+                </button>
+                <button type="button" class="btn-sdr-cancel" (click)="closeSdrCeremony()">Cerrar</button>
+            </div>
+        </div>
+    </div>

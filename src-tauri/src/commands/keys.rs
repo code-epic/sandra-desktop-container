@@ -1172,12 +1172,21 @@ pub fn keys_explorer_protect(
         })
         .map_err(err_msg)?;
 
+        let (key_tag, salt_hint) = compute_key_tag_and_salt(dek_raw.as_slice());
+        let enc_bytes = fs::metadata(&rep.output_path).map(|m| m.len()).unwrap_or(rep.original_bytes);
+        let out_name = Path::new(&rep.output_path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&item_label)
+            .to_string();
+        record_recent_encrypted_file(&app, &rep.output_path, &out_name, &item_label, &key_tag, &salt_hint, enc_bytes);
+
         audit_best_effort(
             &app,
             "PROTECT_FOLDER",
             &rep.output_path,
             Some(&rep.signature),
-            Some(&format!("chunks={} bytes={}", rep.total_chunks, rep.original_bytes)),
+            Some(&format!("chunks={} bytes={} key_tag={} salt={}", rep.total_chunks, rep.original_bytes, key_tag, salt_hint)),
         );
 
         if wipe_original {
@@ -1208,12 +1217,21 @@ pub fn keys_explorer_protect(
             })
             .map_err(err_msg)?;
 
+        let (key_tag, salt_hint) = compute_key_tag_and_salt(dek_raw.as_slice());
+        let enc_bytes = fs::metadata(&rep.output_path).map(|m| m.len()).unwrap_or(rep.original_bytes);
+        let out_name = Path::new(&rep.output_path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&item_label)
+            .to_string();
+        record_recent_encrypted_file(&app, &rep.output_path, &out_name, &item_label, &key_tag, &salt_hint, enc_bytes);
+
         audit_best_effort(
             &app,
             "PROTECT_FILE",
             &rep.output_path,
             Some(&rep.signature),
-            Some(&format!("chunks={} bytes={}", rep.total_chunks, rep.original_bytes)),
+            Some(&format!("chunks={} bytes={} key_tag={} salt={}", rep.total_chunks, rep.original_bytes, key_tag, salt_hint)),
         );
 
         if wipe_original {
@@ -1279,6 +1297,29 @@ pub fn keys_explorer_batch_protect(
         },
     )
     .map_err(err_msg)?;
+
+    let (key_tag, salt_hint) = compute_key_tag_and_salt(dek_raw.as_slice());
+    if matches!(batch_mode, BatchProtectMode::EncryptEachSdr) {
+        for out_path in &summary.outputs {
+            let p = Path::new(out_path);
+            let out_name = p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("archivo.sdr")
+                .to_string();
+            let orig_name = out_name.strip_suffix(".sdr").unwrap_or(&out_name).to_string();
+            let enc_bytes = fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+            record_recent_encrypted_file(
+                &app,
+                out_path,
+                &out_name,
+                &orig_name,
+                &key_tag,
+                &salt_hint,
+                enc_bytes,
+            );
+        }
+    }
 
     audit_best_effort(
         &app,
@@ -1624,7 +1665,7 @@ pub fn keys_explorer_preview_local(
         };
 
     let size_bytes = plain.len();
-    let kind = if plain.starts_with(b"%PDF") {
+    let mut kind = if plain.starts_with(b"%PDF") {
         "pdf".to_string()
     } else if plain.starts_with(b"\x89PNG\r\n\x1a\n") || plain.starts_with(b"\xFF\xD8\xFF") {
         "image".to_string()
@@ -1646,7 +1687,10 @@ pub fn keys_explorer_preview_local(
         (None, Some(B64.encode(plain.as_slice())))
     } else {
         match std::str::from_utf8(plain.as_slice()) {
-            Ok(utf8) => (Some(utf8.to_string()), None),
+            Ok(utf8) => {
+                kind = "text".to_string();
+                (Some(utf8.to_string()), None)
+            }
             Err(_) => (None, Some(B64.encode(plain.as_slice()))),
         }
     };
@@ -2080,4 +2124,737 @@ pub fn keys_explorer_forensic_manifest(
         node_os: stats.os_info,
         generated_at_utc,
     })
+}
+
+// ============================================================================
+// Banco de Llaves Externas / Compartidas (.sdr entre pares)
+// ============================================================================
+
+#[derive(Serialize)]
+pub struct ExternalKeyRecord {
+    pub id: i64,
+    pub label: String,
+    pub key_tag: String,
+    pub created_at: String,
+}
+
+#[derive(Serialize)]
+pub struct ExternalDecryptResult {
+    pub matched_id: i64,
+    pub matched_label: String,
+    pub matched_key_tag: String,
+    pub preview: KeysFileContent,
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+fn hex_decode_32(hex_str: &str) -> Result<[u8; 32], String> {
+    let clean = hex_str.trim();
+    if clean.len() != 64 {
+        return Err("La llave debe tener exactamente 64 caracteres hexadecimales (256 bits).".to_string());
+    }
+    let mut out = [0u8; 32];
+    for i in 0..32 {
+        out[i] = u8::from_str_radix(&clean[i * 2..i * 2 + 2], 16)
+            .map_err(|_| "Formato hexadecimal inválido en la llave.".to_string())?;
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub fn keys_export_share_key(
+    session: State<'_, KeysSession>,
+    label: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let dek_raw = dek_from_state(&session)?;
+    let hash_hex = crate::sha256::Sha256Service::hash_bytes(dek_raw.as_slice());
+    let key_tag = format!("KEY-{}", &hash_hex[..8].to_uppercase());
+    let dek_hex = hex_encode(dek_raw.as_slice());
+    let clean_label = label
+        .unwrap_or_else(|| "Bóveda Sandra".to_string())
+        .trim()
+        .to_string();
+
+    let bundle = serde_json::json!({
+        "format": "sandra-sdr-key-v1",
+        "label": clean_label,
+        "key_tag": key_tag,
+        "dek_hex": dek_hex,
+    });
+
+    Ok(serde_json::json!({
+        "label": clean_label,
+        "key_tag": key_tag,
+        "dek_hex": dek_hex,
+        "bundle_json": serde_json::to_string_pretty(&bundle).unwrap_or_default(),
+    }))
+}
+
+#[tauri::command]
+pub fn keys_external_list(db: State<'_, crate::storage::DbState>) -> Result<Vec<ExternalKeyRecord>, String> {
+    let conn = db.0.lock().map_err(|_| "Error de acceso a DB".to_string())?;
+    let mut stmt = conn
+        .prepare("SELECT id, label, key_tag, COALESCE(created_at, '') FROM external_keys ORDER BY id DESC")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(ExternalKeyRecord {
+                id: row.get(0)?,
+                label: row.get(1)?,
+                key_tag: row.get(2)?,
+                created_at: row.get(3)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r.map_err(|e| e.to_string())?);
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub fn keys_external_import(
+    db: State<'_, crate::storage::DbState>,
+    label: String,
+    key_payload: String,
+) -> Result<ExternalKeyRecord, String> {
+    let trimmed = key_payload.trim();
+    if trimmed.is_empty() {
+        return Err("Pega una llave compartida o carga un archivo .sdrkey válido.".to_string());
+    }
+
+    let mut final_label = label.trim().to_string();
+    let dek_hex: String;
+    let mut key_tag = String::new();
+
+    if trimmed.starts_with('{') {
+        let val: serde_json::Value =
+            serde_json::from_str(trimmed).map_err(|e| format!("JSON de llave inválido: {e}"))?;
+        dek_hex = val
+            .get("dek_hex")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| "El paquete no contiene 'dek_hex'.".to_string())?
+            .trim()
+            .to_lowercase();
+        if final_label.is_empty() {
+            final_label = val
+                .get("label")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Llave Externa")
+                .trim()
+                .to_string();
+        }
+        if let Some(t) = val.get("key_tag").and_then(|v| v.as_str()) {
+            key_tag = t.trim().to_string();
+        }
+    } else {
+        dek_hex = trimmed.to_lowercase();
+    }
+
+    let dek_bytes = hex_decode_32(&dek_hex)?;
+    if key_tag.is_empty() {
+        let hash_hex = crate::sha256::Sha256Service::hash_bytes(&dek_bytes);
+        key_tag = format!("KEY-{}", &hash_hex[..8].to_uppercase());
+    }
+    if final_label.is_empty() {
+        final_label = format!("Par {}", key_tag);
+    }
+
+    let conn = db.0.lock().map_err(|_| "Error de acceso a DB".to_string())?;
+    conn.execute(
+        "INSERT INTO external_keys (label, key_tag, dek_hex)
+         VALUES (?1, ?2, ?3)
+         ON CONFLICT(key_tag) DO UPDATE SET label = excluded.label, dek_hex = excluded.dek_hex",
+        rusqlite::params![final_label, key_tag, dek_hex],
+    )
+    .map_err(|e| e.to_string())?;
+
+    let rec = conn
+        .query_row(
+            "SELECT id, label, key_tag, COALESCE(created_at, '') FROM external_keys WHERE key_tag = ?1",
+            [&key_tag],
+            |row| {
+                Ok(ExternalKeyRecord {
+                    id: row.get(0)?,
+                    label: row.get(1)?,
+                    key_tag: row.get(2)?,
+                    created_at: row.get(3)?,
+                })
+            },
+        )
+        .map_err(|e| e.to_string())?;
+
+    Ok(rec)
+}
+
+#[tauri::command]
+pub fn keys_external_delete(db: State<'_, crate::storage::DbState>, id: i64) -> Result<(), String> {
+    let conn = db.0.lock().map_err(|_| "Error de acceso a DB".to_string())?;
+    conn.execute("DELETE FROM external_keys WHERE id = ?1", [id])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn keys_external_test_decrypt(
+    db: State<'_, crate::storage::DbState>,
+    path: String,
+    key_id: Option<i64>,
+) -> Result<ExternalDecryptResult, String> {
+    let candidates: Vec<(i64, String, String, String)> = {
+        let conn = db.0.lock().map_err(|_| "Error de acceso a DB".to_string())?;
+        if let Some(kid) = key_id {
+            let mut stmt = conn
+                .prepare("SELECT id, label, key_tag, dek_hex FROM external_keys WHERE id = ?1")
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([kid], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                })
+                .map_err(|e| e.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?
+        } else {
+            let mut stmt = conn
+                .prepare("SELECT id, label, key_tag, dek_hex FROM external_keys ORDER BY id DESC")
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                })
+                .map_err(|e| e.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?
+        }
+    };
+
+    if candidates.is_empty() {
+        return Err("No hay llaves externas registradas en el banco de llaves.".to_string());
+    }
+
+    let src = PathBuf::from(&path);
+    for (id, label, key_tag, dek_hex) in candidates {
+        let Ok(dek_arr) = hex_decode_32(&dek_hex) else {
+            continue;
+        };
+        let dek_z = Zeroizing::new(dek_arr);
+        let dk = data_key(&dek_z);
+        let sk = SigningKey::derive(&dk);
+
+        if let Ok(ver) = verify_container(&src, &sk, Some(&dk)) {
+            if ver.is_folder {
+                continue;
+            }
+            let orig_name = ver
+                .metadata
+                .as_ref()
+                .map(|m| m.original_name.clone())
+                .unwrap_or_else(|| "documento.bin".to_string());
+            let mut out_buf = Zeroizing::new(Vec::new());
+            if decrypt_container_to_writer(&src, &mut *out_buf, &dk, &sk, |_, _| {}).is_ok() {
+                use base64::Engine as _;
+                let ext = Path::new(&orig_name)
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .map(|s| s.to_ascii_lowercase())
+                    .unwrap_or_default();
+                let (kind, mime, text, base64) = if ext == "pdf" || out_buf.starts_with(b"%PDF-") {
+                    (
+                        "pdf".to_string(),
+                        "application/pdf".to_string(),
+                        None,
+                        Some(base64::engine::general_purpose::STANDARD.encode(&*out_buf)),
+                    )
+                } else if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp") {
+                    let m = match ext.as_str() {
+                        "png" => "image/png",
+                        "jpg" | "jpeg" => "image/jpeg",
+                        "gif" => "image/gif",
+                        "webp" => "image/webp",
+                        _ => "application/octet-stream",
+                    };
+                    (
+                        "image".to_string(),
+                        m.to_string(),
+                        None,
+                        Some(base64::engine::general_purpose::STANDARD.encode(&*out_buf)),
+                    )
+                } else if let Ok(txt) = std::str::from_utf8(&out_buf) {
+                    (
+                        "text".to_string(),
+                        "text/plain".to_string(),
+                        Some(txt.to_string()),
+                        None,
+                    )
+                } else {
+                    (
+                        "binary".to_string(),
+                        "application/octet-stream".to_string(),
+                        None,
+                        Some(base64::engine::general_purpose::STANDARD.encode(&*out_buf)),
+                    )
+                };
+
+                return Ok(ExternalDecryptResult {
+                    matched_id: id,
+                    matched_label: label,
+                    matched_key_tag: key_tag,
+                    preview: KeysFileContent {
+                        name: orig_name.clone(),
+                        filename: orig_name,
+                        size_bytes: out_buf.len(),
+                        kind,
+                        mime,
+                        text,
+                        base64,
+                    },
+                });
+            }
+        }
+    }
+
+    Err("Ninguna llave del Banco de Llaves Externas pudo descifrar este documento .sdr.".to_string())
+}
+
+// ============================================================================
+// Marca de Salt / KeyTag, Recientes Cifrados, Eliminar y Transferencia Externa
+// ============================================================================
+
+fn compute_key_tag_and_salt(dek_raw: &[u8]) -> (String, String) {
+    let hash_hex = crate::sha256::Sha256Service::hash_bytes(dek_raw);
+    let key_tag = format!("KEY-{}", &hash_hex[..8].to_uppercase());
+    let mut salted = dek_raw.to_vec();
+    salted.extend_from_slice(b":SANDRA_SALT_V1");
+    let salt_hex = crate::sha256::Sha256Service::hash_bytes(&salted);
+    let salt_hint = format!("SLT-{}", &salt_hex[..8].to_uppercase());
+    (key_tag, salt_hint)
+}
+
+fn record_recent_encrypted_file(
+    app: &AppHandle,
+    file_path: &str,
+    file_name: &str,
+    original_name: &str,
+    key_tag: &str,
+    salt_hint: &str,
+    size_bytes: u64,
+) {
+    if let Some(db) = app.try_state::<crate::storage::DbState>() {
+        if let Ok(conn) = db.0.lock() {
+            let _ = conn.execute(
+                "INSERT INTO recent_encrypted_files (file_name, file_path, original_name, key_tag, salt_hint, size_bytes)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(file_path) DO UPDATE SET
+                    file_name = excluded.file_name,
+                    original_name = excluded.original_name,
+                    key_tag = excluded.key_tag,
+                    salt_hint = excluded.salt_hint,
+                    size_bytes = excluded.size_bytes,
+                    created_at = CURRENT_TIMESTAMP",
+                rusqlite::params![file_name, file_path, original_name, key_tag, salt_hint, size_bytes as i64],
+            );
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct RecentEncryptedRecord {
+    pub id: i64,
+    pub file_name: String,
+    pub file_path: String,
+    pub original_name: String,
+    pub key_tag: String,
+    pub salt_hint: String,
+    pub size_bytes: i64,
+    pub exists: bool,
+    pub created_at: String,
+}
+
+#[tauri::command]
+pub fn keys_recent_encrypted_list(
+    db: State<'_, crate::storage::DbState>,
+) -> Result<Vec<RecentEncryptedRecord>, String> {
+    let conn = db.0.lock().map_err(|_| "Error de acceso a DB".to_string())?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, file_name, file_path, original_name, key_tag, salt_hint, COALESCE(size_bytes, 0), COALESCE(created_at, '')
+             FROM recent_encrypted_files
+             ORDER BY id DESC LIMIT 100",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |row| {
+            let fp: String = row.get(2)?;
+            let exists = Path::new(&fp).exists();
+            Ok(RecentEncryptedRecord {
+                id: row.get(0)?,
+                file_name: row.get(1)?,
+                file_path: fp,
+                original_name: row.get(3)?,
+                key_tag: row.get(4)?,
+                salt_hint: row.get(5)?,
+                size_bytes: row.get(6)?,
+                exists,
+                created_at: row.get(7)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r.map_err(|e| e.to_string())?);
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub fn keys_explorer_delete_file(
+    app: AppHandle,
+    db: State<'_, crate::storage::DbState>,
+    path: String,
+) -> Result<(), String> {
+    let p = PathBuf::from(&path);
+    if p.exists() {
+        if p.is_dir() {
+            fs::remove_dir_all(&p).map_err(|e| format!("No se pudo eliminar carpeta: {e}"))?;
+        } else {
+            fs::remove_file(&p).map_err(|e| format!("No se pudo eliminar archivo: {e}"))?;
+        }
+    }
+    if let Ok(conn) = db.0.lock() {
+        let _ = conn.execute("DELETE FROM recent_encrypted_files WHERE file_path = ?1", [&path]);
+    }
+    audit_best_effort(&app, "EXPLORER_DELETE", &path, None, Some("deleted=true"));
+    Ok(())
+}
+
+#[derive(Serialize)]
+pub struct StorageDriveInfo {
+    pub name: String,
+    pub mount_point: String,
+    pub available_bytes: u64,
+    pub total_bytes: u64,
+    pub is_removable: bool,
+}
+
+#[tauri::command]
+pub fn keys_list_storage_drives() -> Vec<StorageDriveInfo> {
+    let mut out = Vec::new();
+    let disks = sysinfo::Disks::new_with_refreshed_list();
+    for d in disks.list() {
+        let mp = d.mount_point().to_string_lossy().to_string();
+        if mp.is_empty() {
+            continue;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            if mp == "/" || mp.starts_with("/System") || mp.starts_with("/private") {
+                continue;
+            }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            if mp == "/" || mp.starts_with("/boot") || mp.starts_with("/snap") || mp.starts_with("/sys") || mp.starts_with("/proc") {
+                continue;
+            }
+        }
+        let name = d.name().to_string_lossy().trim().to_string();
+        let label = if name.is_empty() {
+            Path::new(&mp)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(&mp)
+                .to_string()
+        } else {
+            name
+        };
+        out.push(StorageDriveInfo {
+            name: label,
+            mount_point: mp,
+            available_bytes: d.available_space(),
+            total_bytes: d.total_space(),
+            is_removable: d.is_removable(),
+        });
+    }
+    out
+}
+
+#[tauri::command(async)]
+pub fn keys_transfer_to_external_drive(
+    app: AppHandle,
+    db: State<'_, crate::storage::DbState>,
+    passkey: String,
+    dest_dir: String,
+    file_paths: Vec<String>,
+    delete_source: bool,
+    on_progress: Channel<ExplorerProgressEvent>,
+) -> Result<serde_json::Value, String> {
+    if passkey.trim().is_empty() {
+        return Err("Debes ingresar la clave de la bóveda para autorizar el respaldo.".to_string());
+    }
+
+    let _ = on_progress.send(ExplorerProgressEvent {
+        phase: "unlocking".to_string(),
+        current_bytes: 10,
+        total_bytes: 100,
+        percent: 10,
+        current_item: Some("Verificando bóveda y llaves...".to_string()),
+    });
+
+    let (vault, vp) = open_existing(&app)?;
+    let dek = vault.unlock(&passkey).map_err(err_msg)?;
+    let dek_bytes = *dek.as_bytes();
+    let dek_z = Zeroizing::new(dek_bytes);
+    let dk = data_key(&dek_z);
+    let sk = SigningKey::derive(&dk);
+    let (kt, sh) = compute_key_tag_and_salt(dek_z.as_slice());
+
+    let dest_root = PathBuf::from(&dest_dir);
+    if !dest_root.exists() || !dest_root.is_dir() {
+        return Err("La unidad o carpeta de destino no existe.".to_string());
+    }
+
+    let date_tag = chrono::Local::now().format("%Y%m%d_%H%M%S").to_string();
+    let backup_dir = dest_root
+        .join("sandra_security_vault")
+        .join(format!("ssv_{}", date_tag));
+    let db_dir = backup_dir.join("bd");
+    let keys_dir = backup_dir.join("keys");
+    let ext_keys_dir = backup_dir.join("llaves_externas");
+    let vault_files_dir = backup_dir.join("archivos_boveda");
+    let docs_dir = backup_dir.join("documentos_cifrados");
+
+    for d in [&db_dir, &keys_dir, &ext_keys_dir, &vault_files_dir, &docs_dir] {
+        fs::create_dir_all(d)
+            .map_err(|e| format!("No se pudo crear carpeta de respaldo: {e}"))?;
+    }
+
+    // 1. BD de Bóveda
+    let _ = on_progress.send(ExplorerProgressEvent {
+        phase: "database".to_string(),
+        current_bytes: 25,
+        total_bytes: 100,
+        percent: 25,
+        current_item: Some("Copiando base de datos local (bd/)...".to_string()),
+    });
+    if vp.exists() {
+        let _ = fs::copy(&vp, db_dir.join("sandra_vault.db"));
+    }
+
+    // 2. Keys (llave propia + agenda de claves)
+    let _ = on_progress.send(ExplorerProgressEvent {
+        phase: "keys".to_string(),
+        current_bytes: 40,
+        total_bytes: 100,
+        percent: 40,
+        current_item: Some("Exportando llaves y agenda (keys/)...".to_string()),
+    });
+    let key_bundle = serde_json::json!({
+        "format": "sandra-sdr-key-v1",
+        "label": "Respaldo Bóveda Sandra",
+        "key_tag": kt,
+        "salt_hint": sh,
+        "dek_hex": hex_encode(dek_z.as_slice()),
+    });
+    let _ = fs::write(
+        keys_dir.join(format!("{}.sdrkey", kt.to_lowercase())),
+        serde_json::to_string_pretty(&key_bundle).unwrap_or_default(),
+    );
+    if let Ok(agenda) = vault.list_agenda() {
+        let agenda_json: Vec<serde_json::Value> = agenda
+            .into_iter()
+            .map(|(login, category, _preview, updated_at)| {
+                let sdr_key = fetch_entry(&vault, &dk, &login)
+                    .ok()
+                    .map(|(_, _, entry)| entry.sdr_key.clone());
+                serde_json::json!({
+                    "login": login,
+                    "category": category,
+                    "updated_at": updated_at,
+                    "sdr_key": sdr_key,
+                })
+            })
+            .collect();
+        let _ = fs::write(
+            keys_dir.join("agenda_claves.json"),
+            serde_json::to_string_pretty(&agenda_json).unwrap_or_default(),
+        );
+    }
+
+    // 3. Archivos internos de la Bóveda
+    let _ = on_progress.send(ExplorerProgressEvent {
+        phase: "vault_files".to_string(),
+        current_bytes: 55,
+        total_bytes: 100,
+        percent: 55,
+        current_item: Some("Exportando archivos de bóveda (archivos_boveda/)...".to_string()),
+    });
+    let mut vault_files_count = 0usize;
+    if let Ok(vfiles) = vault.list_files() {
+        for (vf_name, _mime, _size, _updated) in vfiles {
+            let safe_name = Path::new(&vf_name)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("archivo_boveda");
+            let dest_file = vault_files_dir.join(safe_name);
+            if get_file_entry(&vault, &dk, &vf_name, Some(&dest_file)).is_ok() {
+                vault_files_count += 1;
+            }
+        }
+    }
+
+    // 4. Llaves externas y BD de recientes
+    if let Ok(conn) = db.0.lock() {
+        if let Ok(mut stmt) = conn.prepare("SELECT label, key_tag, dek_hex, COALESCE(created_at, '') FROM external_keys") {
+            if let Ok(rows) = stmt.query_map([], |row| {
+                Ok(serde_json::json!({
+                    "label": row.get::<_, String>(0)?,
+                    "key_tag": row.get::<_, String>(1)?,
+                    "dek_hex": row.get::<_, String>(2)?,
+                    "created_at": row.get::<_, String>(3)?,
+                }))
+            }) {
+                let list: Vec<serde_json::Value> = rows.filter_map(|r| r.ok()).collect();
+                let _ = fs::write(
+                    ext_keys_dir.join("banco_llaves_externas.json"),
+                    serde_json::to_string_pretty(&list).unwrap_or_default(),
+                );
+            }
+        }
+        if let Ok(mut stmt) = conn.prepare("SELECT file_name, file_path, original_name, key_tag, salt_hint, size_bytes, COALESCE(created_at, '') FROM recent_encrypted_files") {
+            if let Ok(rows) = stmt.query_map([], |row| {
+                Ok(serde_json::json!({
+                    "file_name": row.get::<_, String>(0)?,
+                    "file_path": row.get::<_, String>(1)?,
+                    "original_name": row.get::<_, String>(2)?,
+                    "key_tag": row.get::<_, String>(3)?,
+                    "salt_hint": row.get::<_, String>(4)?,
+                    "size_bytes": row.get::<_, i64>(5)?,
+                    "created_at": row.get::<_, String>(6)?,
+                }))
+            }) {
+                let list: Vec<serde_json::Value> = rows.filter_map(|r| r.ok()).collect();
+                let _ = fs::write(
+                    db_dir.join("recent_encrypted_files.json"),
+                    serde_json::to_string_pretty(&list).unwrap_or_default(),
+                );
+            }
+        }
+    }
+
+    // 5. Archivos previamente cifrados y .SDR (combinando lista del cliente + BD local)
+    let mut unique_paths: std::collections::BTreeSet<String> = file_paths
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if let Ok(conn) = db.0.lock() {
+        if let Ok(mut stmt) = conn.prepare("SELECT file_path FROM recent_encrypted_files") {
+            if let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(0)) {
+                for fp in rows.flatten() {
+                    if !fp.trim().is_empty() {
+                        unique_paths.insert(fp);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut copied_paths: Vec<String> = Vec::new();
+    let total_docs = unique_paths.len().max(1);
+    for (idx, raw_path) in unique_paths.iter().enumerate() {
+        let src = PathBuf::from(raw_path);
+        if !src.exists() || !src.is_file() {
+            continue;
+        }
+        let fname = src
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("archivo.sdr");
+        let pct = (65 + ((idx + 1) * 30) / total_docs).min(95) as u8;
+        let _ = on_progress.send(ExplorerProgressEvent {
+            phase: "documents".to_string(),
+            current_bytes: pct as u64,
+            total_bytes: 100,
+            percent: pct,
+            current_item: Some(format!("Copiando {fname}...")),
+        });
+        let mut target = docs_dir.join(fname);
+        if target.exists() {
+            let stem = Path::new(fname).file_stem().and_then(|s| s.to_str()).unwrap_or("archivo");
+            let ext = Path::new(fname).extension().and_then(|s| s.to_str()).unwrap_or("sdr");
+            target = docs_dir.join(format!("{}_{}.{}", stem, copied_paths.len() + 1, ext));
+        }
+        if fs::copy(&src, &target).is_ok() {
+            copied_paths.push(raw_path.clone());
+        }
+    }
+
+    let _ = on_progress.send(ExplorerProgressEvent {
+        phase: "done".to_string(),
+        current_bytes: 100,
+        total_bytes: 100,
+        percent: 100,
+        current_item: Some("Respaldo completado".to_string()),
+    });
+
+    let manifest = serde_json::json!({
+        "format": "sandra_security_vault",
+        "mode": "structured_folders",
+        "folder_name": format!("ssv_{}", date_tag),
+        "created_at": chrono::Utc::now().to_rfc3339(),
+        "key_tag": kt,
+        "salt_hint": sh,
+        "sdr_files_count": copied_paths.len(),
+        "vault_files_count": vault_files_count,
+    });
+    fs::write(
+        backup_dir.join("manifest.json"),
+        serde_json::to_string_pretty(&manifest).unwrap_or_default(),
+    )
+    .map_err(|e| format!("No se pudo escribir manifest.json: {e}"))?;
+
+    let _ = &sk;
+    let backup_path_str = backup_dir.display().to_string();
+
+    let mut deleted_count = 0usize;
+    if delete_source && backup_dir.exists() {
+        for raw_path in &copied_paths {
+            let src = PathBuf::from(raw_path);
+            if src.exists() && fs::remove_file(&src).is_ok() {
+                deleted_count += 1;
+                if let Ok(conn) = db.0.lock() {
+                    let _ = conn.execute(
+                        "DELETE FROM recent_encrypted_files WHERE file_path = ?1",
+                        [raw_path],
+                    );
+                }
+            }
+        }
+    }
+
+    audit_best_effort(
+        &app,
+        "EXTERNAL_VAULT_BACKUP",
+        &backup_path_str,
+        Some(&kt),
+        Some(&format!(
+            "sdr={} vault_files={} deleted={} salt={}",
+            copied_paths.len(),
+            vault_files_count,
+            deleted_count,
+            sh
+        )),
+    );
+
+    Ok(serde_json::json!({
+        "backup_dir": backup_path_str,
+        "ssv_path": backup_path_str,
+        "copied_count": copied_paths.len(),
+        "vault_files_count": vault_files_count,
+        "deleted_count": deleted_count,
+        "key_tag": kt,
+    }))
 }
