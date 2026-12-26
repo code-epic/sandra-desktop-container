@@ -1,0 +1,14 @@
+[package]
+name = "miap-core"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+authors = ["Code-Epic"]
+
+[lib]
+name = "miap_core"
+
+[dependencies]
+rand_core = { version = "0.6", features = ["getrandom"] }
+thiserror = "2"
+zeroize = { version = "1", features = ["alloc"] }

@@ -57,12 +57,12 @@ thiserror = "1"
 # Bóveda vendorizada dentro del proyecto SDC (origen: rust/sandra_crypt_passwd v1.0.0).
 # Se compila como librería estática en el binario; no requiere binario externo.
 sandra_crypt_passwd = { path = "crates/sandra_crypt_passwd" }
-# MIAP/1.0 - núcleo criptográfico y plugin normativo (monorepo local)
-miap-core = { path = "../../../miap/rust/miap-core" }
-miap-plugin-classic = { path = "../../../miap/rust/miap-plugin-classic" }
+# MIAP/1.0 - núcleo criptográfico y plugin normativo (vendorizados localmente)
+miap-core = { path = "crates/miap-core" }
+miap-plugin-classic = { path = "crates/miap-plugin-classic" }
 
 [workspace]
-members = ["crates/sandra_crypt_passwd"]
+members = ["crates/sandra_crypt_passwd", "crates/miap-core", "crates/miap-plugin-classic"]
 
 # Enable lopdf features explicitly to support encryption if needed, though 0.32 usually has base encryption.
 # However, errors suggest 'encrypt' method and type are missing. 

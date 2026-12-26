@@ -3267,7 +3267,7 @@ checksum = "c797b9d6bb23aab2fc369c65f871be49214f5c759af65bde26ffaaa2b646b492"
 
 [[package]]
 name = "miap-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "rand_core 0.6.4",
  "thiserror 2.0.18",
@@ -3276,9 +3276,10 @@ dependencies = [
 
 [[package]]
 name = "miap-plugin-classic"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "aes-gcm",
+ "hex",
  "hkdf",
  "miap-core",
  "rand_core 0.6.4",
