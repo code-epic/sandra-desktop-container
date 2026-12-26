@@ -3266,6 +3266,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c797b9d6bb23aab2fc369c65f871be49214f5c759af65bde26ffaaa2b646b492"
 
 [[package]]
+name = "miap-core"
+version = "0.1.0"
+dependencies = [
+ "rand_core 0.6.4",
+ "thiserror 2.0.18",
+ "zeroize",
+]
+
+[[package]]
+name = "miap-plugin-classic"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "hkdf",
+ "miap-core",
+ "rand_core 0.6.4",
+ "sha2",
+ "x25519-dalek",
+ "zeroize",
+]
+
+[[package]]
 name = "mime"
 version = "0.3.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4986,6 +5008,8 @@ dependencies = [
  "local-ip-address",
  "lopdf",
  "mac_address",
+ "miap-core",
+ "miap-plugin-classic",
  "native-tls",
  "rand 0.9.4",
  "reqwest",
@@ -7857,6 +7881,7 @@ checksum = "c7e468321c81fb07fa7f4c636c3972b9100f0346e5b6a9f2bd0603a52f7ed277"
 dependencies = [
  "curve25519-dalek",
  "rand_core 0.6.4",
+ "serde",
  "zeroize",
 ]
 

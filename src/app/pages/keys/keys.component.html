@@ -257,6 +257,10 @@
         <span class="session-badge">
           <span class="dot"></span> Sesión desbloqueada
         </span>
+        <button type="button" class="keys-circle-btn miap" [class.active]="activeTab === 'miap'" (click)="switchTab('miap')"
+          data-tooltip="Canal privado MIAP">
+          <i class="fas fa-user-shield"></i>
+        </button>
         <button type="button" class="keys-circle-btn" [class.active]="activeTab === 'audit'" (click)="switchTab('audit')"
           data-tooltip="Auditoría">
           <i class="fas fa-clipboard-check"></i>
@@ -299,6 +303,9 @@
       <button class="keys-tab" [class.active]="activeTab === 'external'" (click)="switchTab('external')">
         <i class="fas fa-exchange-alt"></i> Llaves
         <span class="tab-count" *ngIf="externalKeys.length > 0">{{ externalKeys.length }}</span>
+      </button>
+      <button class="keys-tab" [class.active]="activeTab === 'miap'" (click)="switchTab('miap')">
+        <i class="fas fa-user-shield"></i> Canal MIAP
       </button>
       <div class="tabs-spacer"></div>
       <span class="autolock-hint" title="Bloqueo automático por inactividad">
@@ -1096,6 +1103,11 @@
         <h3>Sin registros de auditoría</h3>
         <p>Cada cifrado, protección de cabecera, edición PDF o sello esteganográfico quedará certificado aquí.</p>
       </div>
+    </section>
+
+    <!-- ================== TAB CANAL PRIVADO MIAP ================== -->
+    <section class="keys-panel miap-keys-panel" *ngIf="activeTab === 'miap'">
+      <app-miap-chat></app-miap-chat>
     </section>
   </ng-container>
 

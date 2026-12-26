@@ -1,5 +1,6 @@
 pub mod commands;
 pub mod crypto;
+pub mod miap_channel;
 pub mod proxy;
 pub mod remote_control;
 pub mod sha256;
@@ -173,6 +174,27 @@ pub fn run() {
             commands::mail_audit::list_mail_audit,
             commands::mail_audit::purge_mail_audit,
             commands::mail_audit::get_mail_audit_actions,
+            // MIAP/1.0
+            commands::miap::miap_active_connection,
+            commands::miap::miap_connect_relay,
+            commands::miap::miap_disconnect_relay,
+            commands::miap::miap_send_control,
+            commands::miap::miap_send_envelope,
+            commands::miap::miap_create_session,
+            commands::miap::miap_status,
+            commands::miap::miap_close_session,
+            commands::miap::miap_build_hello,
+            commands::miap::miap_parse_control,
+            commands::miap::miap_seal_envelope,
+            commands::miap::miap_open_envelope,
+            commands::miap::miap_generate_local_public,
+            commands::miap::miap_regenerate_local_public,
+            commands::miap::miap_rotate_epoch,
+            commands::miap::miap_encrypt_bucket_payload,
+            commands::miap::miap_decrypt_bucket_payload,
+            commands::miap::miap_upload_bucket_bytes,
+            commands::miap::miap_download_bucket_bytes,
+            commands::miap::miap_secure_copy_ttl,
             // Security Module
             commands::security::get_security_config,
             commands::security::update_security_config,

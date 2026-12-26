@@ -141,6 +141,7 @@
       <app-proyectos *ngIf="(activeTabId$ | async) === 'proyectos' && !!getJwtToken()"></app-proyectos>
       <app-desktop-apps *ngIf="(activeTabId$ | async) === 'apps'"></app-desktop-apps>
       <app-keys *ngIf="(activeTabId$ | async) === 'keys'"></app-keys>
+
       <app-secure-viewer *ngIf="(activeTabId$ | async) === 'secure-viewer' && !!getJwtToken()"></app-secure-viewer>
 
       <!-- Container Dinámico de Pestañas (Apps & Docs) -->

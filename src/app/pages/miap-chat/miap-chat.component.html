@@ -1,0 +1,397 @@
+<div class="miap-vault-shell">
+  <!-- Barra superior limpia: Conectar / Desconectar en primer plano + Iconos discretos para modales -->
+  <header class="miap-topbar">
+    <div class="miap-topbar-left">
+      <div class="miap-brand-icon">
+        <i class="fas fa-user-shield"></i>
+      </div>
+      <div>
+        <div class="miap-title-line">
+          <span class="miap-chip">MIAP/1.0 E2EE</span>
+          <strong>Bóveda Privada Sandra</strong>
+          <span class="miap-sas-chip" *ngIf="status">
+            <i class="fas fa-fingerprint"></i> SAS {{ status.fingerprint_sas }} · e{{ status.epoch }}
+          </span>
+        </div>
+        <div class="miap-sub-line">
+          {{ connectionInfo?.connection_name || 'Sandra Server' }} ·
+          {{ connected ? (status ? 'Túnel E2EE emparejado y activo' : 'Conectado al relay · esperando par') : 'Canal desconectado' }}
+        </div>
+      </div>
+    </div>
+
+    <div class="miap-topbar-actions">
+      <button
+        type="button"
+        class="miap-icon-tool"
+        (click)="showSecurityModal = true"
+        title="Seguridad MIAP frente a IAs modernas">
+        <i class="fas fa-shield-halved"></i>
+      </button>
+      <button
+        type="button"
+        class="miap-icon-tool"
+        (click)="showVaultModal = true"
+        title="Bóveda de documentos cifrados y auditoría forense">
+        <i class="fas fa-vault"></i>
+        <span class="tool-badge" *ngIf="vaultDocs.length > 0">{{ vaultDocs.length }}</span>
+      </button>
+      <button
+        type="button"
+        class="miap-icon-tool"
+        (click)="showProtocolModal = true"
+        title="Tramas negociables, claves y ajustes de protocolo">
+        <i class="fas fa-wave-square"></i>
+      </button>
+
+      <button
+        *ngIf="!connected"
+        type="button"
+        class="miap-btn primary"
+        (click)="connect()"
+        [disabled]="connecting">
+        <i class="fas" [class.fa-spinner]="connecting" [class.fa-spin]="connecting" [class.fa-plug]="!connecting"></i>
+        {{ connecting ? 'Conectando…' : 'Conectar al servidor' }}
+      </button>
+      <button
+        *ngIf="connected"
+        type="button"
+        class="miap-btn danger"
+        (click)="disconnect()">
+        <i class="fas fa-power-off"></i> Desconectar
+      </button>
+    </div>
+  </header>
+
+  <!-- Aviso de seguridad frente a IAs modernas -->
+  <div class="miap-security-strip">
+    <i class="fas fa-lock"></i>
+    <span>
+      <strong>Alta Seguridad MIAP:</strong> Canal cifrado extremo a extremo (X25519 + AES-256-GCM) sin persistencia en servidor ni exposición ante telemetría o IAs modernas.
+    </span>
+  </div>
+
+  <div class="miap-alert" *ngIf="error">
+    <i class="fas fa-circle-exclamation"></i>
+    <span>{{ error }}</span>
+  </div>
+
+  <!-- Sala de Chat Privada: Izquierda Contactos / Derecha Conversación -->
+  <div class="miap-workspace">
+    <!-- Sidebar Izquierda: Invitaciones y Contactos -->
+    <aside class="miap-contacts-pane">
+      <div class="pane-head">
+        <span><i class="fas fa-users"></i> Contactos ({{ filteredPeers.length }})</span>
+        <button type="button" class="miap-mini-btn" (click)="refreshDirectory()" [disabled]="loadingPeers" title="Sincronizar contactos">
+          <i class="fas fa-rotate" [class.fa-spin]="loadingPeers"></i>
+        </button>
+      </div>
+
+      <div class="pane-search">
+        <input type="text" [(ngModel)]="peerSearch" placeholder="Buscar usuario o SDC/Web…" />
+      </div>
+
+      <!-- Invitaciones entrantes -->
+      <div class="invite-list" *ngIf="pendingInvites.length > 0">
+        <div class="invite-item" *ngFor="let inv of pendingInvites">
+          <div class="invite-title">
+            <i class="fas fa-bell"></i>
+            <strong>{{ inv.from_name || inv.from_login }}</strong>
+            <span>({{ inv.from_transport }}) · <code>miap://{{ inv.code }}</code></span>
+          </div>
+          <div class="invite-actions">
+            <button type="button" class="miap-btn xs primary" (click)="acceptInvite(inv)">Aceptar</button>
+            <button type="button" class="miap-btn xs ghost" (click)="rejectInvite(inv)">Rechazar</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="contacts-scroll">
+        <div
+          class="contact-row"
+          *ngFor="let peer of filteredPeers"
+          [class.active]="activePeer?.login === peer.login">
+          <div class="contact-main">
+            <div class="contact-name">
+              <span class="dot" [class.busy]="peer.presence === 'in_private_channel'"></span>
+              <strong>{{ peer.displayName }}</strong>
+            </div>
+            <div class="contact-meta">
+              &#64;{{ peer.login }} · {{ peer.transports.join('/') }}
+            </div>
+          </div>
+          <button
+            type="button"
+            class="miap-btn xs subtle"
+            (click)="invitePeer(peer)"
+            [disabled]="connecting"
+            title="Invitar a canal privado MIAP">
+            <i class="fas fa-shield-halved"></i> Invitar
+          </button>
+        </div>
+
+        <div class="empty-contacts" *ngIf="filteredPeers.length === 0">
+          Sin pares conectados. Actualiza cuando v2consola u otro SDC estén en línea.
+        </div>
+      </div>
+    </aside>
+
+    <!-- Área Principal de Chat Privado -->
+    <main class="miap-chat-pane">
+      <div class="chat-pane-head">
+        <div>
+          <strong *ngIf="activePeer">{{ activePeer.displayName }} (&#64;{{ activePeer.login }})</strong>
+          <strong *ngIf="!activePeer">Sala Privada MIAP 1.0</strong>
+          <span class="chat-pane-sub">
+            {{ status ? 'Cifrado E2EE activo · Puedes enviar texto o archivos (PDF, imagen, audio, video, TXT)' : 'Invita a un contacto o acepta una invitación para iniciar el túnel E2EE' }}
+          </span>
+        </div>
+        <span class="miap-uri-pill" *ngIf="sessionId">miap://{{ sessionId.slice(0, 8) }}</span>
+      </div>
+
+      <div class="chat-messages" #chatScroll>
+        <div
+          class="chat-msg"
+          *ngFor="let m of messages"
+          [class.is-local]="m.from === 'local'"
+          [class.is-remote]="m.from === 'remote'"
+          [class.is-system]="m.from === 'system'">
+          <div class="msg-bubble">
+            <div class="msg-badge-row" *ngIf="m.from !== 'system'">
+              <span class="media-badge" [attr.data-kind]="m.mediaClass">{{ mediaBadgeLabel(m.mediaClass) }}</span>
+              <span class="msg-time">{{ m.at | date:'HH:mm:ss' }}</span>
+            </div>
+
+            <ng-container *ngIf="m.fileRef; else textMsgTpl">
+              <div class="file-card">
+                <div class="file-head">
+                  <span class="file-type-icon" [attr.data-kind]="m.mediaClass">
+                    <i *ngIf="!m.isLoading" [class]="fileIconClass(m.mediaClass, m.fileRef.orig_name)"></i>
+                    <i *ngIf="m.isLoading" class="fas fa-spinner fa-spin"></i>
+                  </span>
+                  <div class="file-meta">
+                    <strong>{{ m.fileRef.orig_name }}</strong>
+                    <small>{{ m.sizeLabel }}</small>
+                  </div>
+                </div>
+                <div class="unknown-format-note" *ngIf="m.mediaClass === 'unknown'">
+                  <i class="fas fa-circle-info"></i>
+                  Formato no soportado para vista en plataforma; se descargará al abrir.
+                </div>
+                <img
+                  *ngIf="m.inlinePreviewUrl"
+                  [src]="m.inlinePreviewUrl"
+                  [alt]="m.fileRef.orig_name"
+                  class="inline-img-preview"
+                  (click)="viewFileInRam(m)"
+                  title="Clic para abrir en pestaña completa" />
+                <div class="file-actions">
+                  <button type="button" class="miap-btn xs primary" (click)="viewFileInRam(m)" [disabled]="m.isLoading">
+                    <i class="fas" [class.fa-spinner]="m.isLoading" [class.fa-spin]="m.isLoading" [class.fa-download]="!m.isLoading && m.mediaClass === 'unknown'" [class.fa-up-right-from-square]="!m.isLoading && m.mediaClass !== 'unknown'"></i>
+                    {{ m.isLoading ? 'Descifrando…' : (m.mediaClass === 'unknown' ? 'Descargar' : 'Ver en pestaña') }}
+                  </button>
+                  <button
+                    *ngIf="m.from === 'remote'"
+                    type="button"
+                    class="miap-btn xs subtle"
+                    (click)="promptSaveToVault(m)"
+                    [disabled]="m.isLoading"
+                    title="Cifrar y guardar en la Bóveda">
+                    <i class="fas fa-vault"></i> Bóveda
+                  </button>
+                </div>
+              </div>
+            </ng-container>
+            <ng-template #textMsgTpl>
+              <div class="msg-text">{{ m.text }}</div>
+            </ng-template>
+          </div>
+        </div>
+
+        <div class="chat-empty" *ngIf="messages.length === 0">
+          <i class="fas fa-lock"></i>
+          <p>Selecciona un contacto a la izquierda y pulsa <strong>Invitar</strong>, o acepta una invitación entrante para compartir textos y archivos cifrados.</p>
+        </div>
+      </div>
+
+      <!-- Barra de entrada -->
+      <div class="chat-composer">
+        <input type="file" #filePicker style="display: none" (change)="onFileSelected($event)" />
+        <button
+          type="button"
+          class="miap-icon-tool"
+          (click)="triggerExplorerFile()"
+          [disabled]="!connected || !status || uploadingFile"
+          title="Adjuntar archivo desde el explorador (PDF, imagen, audio, video, TXT)">
+          <i class="fas" [class.fa-spinner]="uploadingFile" [class.fa-spin]="uploadingFile" [class.fa-paperclip]="!uploadingFile"></i>
+        </button>
+        <button
+          type="button"
+          class="miap-icon-tool"
+          (click)="showVaultModal = true"
+          [disabled]="!connected || !status"
+          title="Compartir documento cifrado desde la Bóveda">
+          <i class="fas fa-vault"></i>
+        </button>
+        <input
+          type="text"
+          [(ngModel)]="draft"
+          (keyup.enter)="send()"
+          [disabled]="!connected || !status"
+          [placeholder]="status ? 'Escribe un mensaje cifrado E2EE…' : 'Esperando emparejamiento E2EE para escribir…'" />
+        <button type="button" class="miap-btn primary" (click)="send()" [disabled]="!connected || !status || !draft.trim()">
+          <i class="fas fa-paper-plane"></i> Enviar
+        </button>
+      </div>
+    </main>
+  </div>
+
+  <!-- MODAL 1: Tramas negociables, Claves y Ajustes de Protocolo (oculto por defecto) -->
+  <div class="miap-modal-backdrop" *ngIf="showProtocolModal" (click)="showProtocolModal = false">
+    <div class="miap-modal lg" (click)="$event.stopPropagation()">
+      <div class="miap-modal-head">
+        <h4><i class="fas fa-wave-square"></i> Tramas, Claves y Negociación MIAP/1.0</h4>
+        <button type="button" class="miap-btn xs ghost" (click)="showProtocolModal = false">Cerrar</button>
+      </div>
+      <div class="miap-modal-body">
+        <div class="proto-grid">
+          <div>
+            <label class="miap-label">Clave pública local X25519 (Base64)</label>
+            <div class="miap-input-row">
+              <input type="text" [value]="localPublic" readonly />
+              <button type="button" class="miap-icon-btn" (click)="copy('localPublic')"><i class="fas fa-copy"></i></button>
+              <button type="button" class="miap-icon-btn" (click)="generateMyKey()"><i class="fas fa-arrows-rotate"></i></button>
+            </div>
+          </div>
+          <div>
+            <label class="miap-label">Session ID (32 hex)</label>
+            <div class="miap-input-row">
+              <input type="text" [(ngModel)]="sessionId" />
+              <button type="button" class="miap-icon-btn" (click)="copy('sessionId')"><i class="fas fa-copy"></i></button>
+              <button type="button" class="miap-icon-btn" (click)="newSessionId()" [disabled]="connected"><i class="fas fa-dice"></i></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="proto-actions">
+          <button type="button" class="miap-btn subtle" (click)="ping()" [disabled]="!connected">Enviar PING</button>
+          <button type="button" class="miap-btn ghost" (click)="clearLog()" *ngIf="traceLogs.length > 0">Limpiar traza</button>
+        </div>
+
+        <label class="miap-label">Registro técnico de tramas MIAP</label>
+        <div class="trace-box">
+          <div class="trace-line" *ngFor="let t of traceLogs">
+            <span>{{ t.at | date:'HH:mm:ss' }}</span> {{ t.text }}
+          </div>
+          <div class="trace-empty" *ngIf="traceLogs.length === 0">Sin tramas registradas aún.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 2: Bóveda de Documentos Cifrados y Auditoría Forense -->
+  <div class="miap-modal-backdrop" *ngIf="showVaultModal" (click)="showVaultModal = false">
+    <div class="miap-modal lg" (click)="$event.stopPropagation()">
+      <div class="miap-modal-head">
+        <h4><i class="fas fa-vault"></i> Bóveda de Documentos y Auditoría Forense</h4>
+        <button type="button" class="miap-btn xs ghost" (click)="showVaultModal = false">Cerrar</button>
+      </div>
+      <div class="miap-modal-tabs">
+        <button type="button" [class.active]="vaultTab === 'docs'" (click)="vaultTab = 'docs'">Documentos Cifrados ({{ vaultDocs.length }})</button>
+        <button type="button" [class.active]="vaultTab === 'forensic'" (click)="vaultTab = 'forensic'">Auditoría Forense ({{ forensicLog.length }})</button>
+      </div>
+      <div class="miap-modal-body">
+        <div *ngIf="vaultTab === 'docs'">
+          <div class="vault-doc-row" *ngFor="let d of vaultDocs">
+            <div>
+              <strong>{{ d.label }}</strong>
+              <small>{{ d.category }} · {{ d.sizeLabel }} · SHA-256: <code>{{ d.sha256Plain.slice(0, 14) }}…</code></small>
+            </div>
+            <div class="vault-doc-actions">
+              <button type="button" class="miap-btn xs primary" (click)="openVaultDoc(d)">Ver en pestaña</button>
+              <button type="button" class="miap-btn xs subtle" (click)="shareVaultDoc(d)" [disabled]="!connected || !status">Compartir</button>
+              <button type="button" class="miap-btn xs ghost" (click)="deleteVaultDoc(d)">Eliminar</button>
+            </div>
+          </div>
+          <div class="trace-empty" *ngIf="vaultDocs.length === 0">No hay documentos guardados en la Bóveda todavía.</div>
+        </div>
+
+        <div *ngIf="vaultTab === 'forensic'">
+          <div class="forensic-row" *ngFor="let f of forensicLog">
+            <div>
+              <span class="forensic-act">{{ f.action }}</span>
+              <strong>{{ f.fileName }}</strong>
+              <small>{{ f.timestamp | date:'yyyy-MM-dd HH:mm:ss' }} · Sesión {{ f.sessionId }} · Par {{ f.peer }}</small>
+            </div>
+            <code>{{ f.sha256Plain.slice(0, 16) }}…</code>
+          </div>
+          <div class="trace-empty" *ngIf="forensicLog.length === 0">Sin eventos forenses registrados.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 3: Guardar en Bóveda (Modal inteligente) -->
+  <div class="miap-modal-backdrop" *ngIf="saveVaultCandidate" (click)="cancelSaveToVault()">
+    <div class="miap-modal sm" (click)="$event.stopPropagation()">
+      <div class="miap-modal-head">
+        <h4><i class="fas fa-vault"></i> Guardar Cifrado en Bóveda</h4>
+        <button type="button" class="miap-btn xs ghost" (click)="cancelSaveToVault()">Cancelar</button>
+      </div>
+      <div class="miap-modal-body">
+        <p class="modal-hint">El documento se cifrará con AES-256-GCM y registrará su huella SHA-256 en el log forense.</p>
+        <label class="miap-label">Etiqueta del documento</label>
+        <input type="text" [(ngModel)]="saveVaultCandidate.label" />
+        <label class="miap-label">Categoría</label>
+        <select [(ngModel)]="saveVaultCandidate.category">
+          <option value="Documento">Documento</option>
+          <option value="Documento PDF">Documento PDF</option>
+          <option value="Multimedia">Multimedia</option>
+          <option value="Evidencia">Evidencia / Auditoría</option>
+        </select>
+        <div class="proto-actions">
+          <button type="button" class="miap-btn primary" (click)="confirmSaveToVault()">Cifrar y Guardar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 4: Visor Efímero en RAM (y Salvar a disco solo si viene de Bóveda) -->
+  <div class="miap-modal-backdrop" *ngIf="previewModal" (click)="closePreviewModal()">
+    <div class="miap-modal lg" (click)="$event.stopPropagation()">
+      <div class="miap-modal-head">
+        <div>
+          <h4><i class="fas fa-eye"></i> {{ previewModal.name }}</h4>
+          <small>{{ previewModal.fromVault ? 'Desde Bóveda' : 'Vista efímera en RAM (sin huella)' }} · {{ previewModal.sizeLabel }} · SHA-256 {{ previewModal.sha256Plain.slice(0, 12) }}…</small>
+        </div>
+        <div class="proto-actions">
+          <button type="button" class="miap-btn xs ghost" (click)="closePreviewModal()">Cerrar y limpiar RAM</button>
+        </div>
+      </div>
+      <div class="miap-modal-body preview-body">
+        <img *ngIf="previewModal.mediaClass === 'image' && previewModal.safeUrl" [src]="previewModal.safeUrl" [alt]="previewModal.name" class="preview-img" />
+        <iframe *ngIf="previewModal.mediaClass === 'pdf' && previewModal.safeUrl" [src]="previewModal.safeUrl" class="preview-frame"></iframe>
+        <audio *ngIf="previewModal.mediaClass === 'audio' && previewModal.safeUrl" controls [src]="previewModal.safeUrl" class="preview-audio"></audio>
+        <video *ngIf="previewModal.mediaClass === 'video' && previewModal.safeUrl" controls [src]="previewModal.safeUrl" class="preview-video"></video>
+        <pre *ngIf="previewModal.textContent !== undefined" class="preview-pre">{{ previewModal.textContent }}</pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 5: Guía de Seguridad MIAP frente a IAs modernas -->
+  <div class="miap-modal-backdrop" *ngIf="showSecurityModal" (click)="showSecurityModal = false">
+    <div class="miap-modal sm" (click)="$event.stopPropagation()">
+      <div class="miap-modal-head">
+        <h4><i class="fas fa-shield-halved"></i> Seguridad MIAP frente a IAs Modernas</h4>
+        <button type="button" class="miap-btn xs ghost" (click)="showSecurityModal = false">Entendido</button>
+      </div>
+      <div class="miap-modal-body">
+        <ul class="security-list">
+          <li><strong>Cifrado Doble-AEAD:</strong> Tus claves privadas X25519 nunca salen de la memoria Rust.</li>
+          <li><strong>Cero exposición a modelos de IA:</strong> Los documentos viajan como blobs opacos <code>.miap.enc</code> en <code>miap/filebuckets</code> sin nombre ni MIME real.</li>
+          <li><strong>Huella criptográfica forense:</strong> Todo documento guardado en la Bóveda conserva su SHA-256 verificable para auditorías históricas.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</div>

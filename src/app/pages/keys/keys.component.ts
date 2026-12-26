@@ -1,4 +1,5 @@
 import {
+  ChangeDetectorRef,
   Component,
   OnDestroy,
   OnInit,
@@ -8,6 +9,8 @@ import { FormsModule } from "@angular/forms";
 import { DomSanitizer, SafeResourceUrl } from "@angular/platform-browser";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { AppStateService } from "../../core/services/app-state.service";
+import { MiapService } from "../../core/services/miap.service";
+import { MiapChatComponent } from "../miap-chat/miap-chat.component";
 import { SecurityService } from "../../core/services/security.service";
 
 /**
@@ -218,7 +221,7 @@ const INACTIVITY_LIMIT_MS = 5 * 60 * 1000;
 @Component({
   selector: "app-keys",
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, MiapChatComponent],
   templateUrl: "./keys.component.html",
   styleUrls: ["./keys.component.css"],
 })
@@ -258,8 +261,8 @@ export class KeysComponent implements OnInit, OnDestroy {
   showPhraseModal = false;
 
   // --- Listado ---
-  activeTab: "keys" | "files" | "explorer" | "recent" | "external" | "audit" =
-    (localStorage.getItem("sdc_keys_last_tab") as "keys" | "files" | "explorer" | "recent" | "external" | "audit") || "keys";
+  activeTab: "keys" | "files" | "explorer" | "recent" | "external" | "audit" | "miap" =
+    (localStorage.getItem("sdc_keys_last_tab") as "keys" | "files" | "explorer" | "recent" | "external" | "audit" | "miap") || "keys";
 
   // --- Banco de Llaves Externas / Compartidas ---
   externalKeys: { id: number; label: string; key_tag: string; created_at: string }[] = [];
@@ -453,6 +456,10 @@ export class KeysComponent implements OnInit, OnDestroy {
   importingVault = false;
   importNotice = "";
 
+  openMiapChannel(): void {
+    this.switchTab("miap");
+  }
+
   // --- Visor privado en memoria ---
   viewer: ViewerState = this.emptyViewer();
   viewerBlobUrl: string | null = null;
@@ -488,6 +495,7 @@ export class KeysComponent implements OnInit, OnDestroy {
     private sanitizer: DomSanitizer,
     private appState: AppStateService,
     private securityService: SecurityService,
+    private cdr: ChangeDetectorRef,
   ) {}
 
   ngOnInit(): void {
@@ -1705,7 +1713,7 @@ export class KeysComponent implements OnInit, OnDestroy {
   // Explorador de Archivos Protegidos, ZIP, PDF, Cabeceras y Esteganografía
   // ==========================================================================
 
-  switchTab(tab: "keys" | "files" | "explorer" | "recent" | "external" | "audit"): void {
+  switchTab(tab: "keys" | "files" | "explorer" | "recent" | "external" | "audit" | "miap"): void {
     this.activeTab = tab;
     try {
       localStorage.setItem("sdc_keys_last_tab", tab);

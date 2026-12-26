@@ -34,6 +34,7 @@ import { SnapService, SnapData } from "./core/services/snap.service";
 import { ISandraJwtPayload } from "./core/models/security.model";
 import { UtilsService } from "./core/services/utils.service";
 import { AudioService } from "./core/services/audio.service";
+import { MiapService } from "./core/services/miap.service";
 // import { PDFDocument, rgb, degrees } from 'pdf-lib'; // REMOVED: Now handled in DownloadService/ChildApp
 
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
@@ -277,6 +278,7 @@ export class AppComponent implements OnInit, DoCheck {
     private updateService: UpdateService,
     public modalService: ModalService,
     private audioService: AudioService,
+    private miapService: MiapService,
   ) {
     // ... existing constructor logic ...
     this.performance.initialize();
@@ -2274,9 +2276,19 @@ export class AppComponent implements OnInit, DoCheck {
         break;
 
       case "START_DOWNLOAD":
-        console.log("Contando las veces que paso por aqui ");
         this.handleStartDownload(event.data);
         break;
+
+      case "SDC_MIAP_BRIDGE_CONNECT": {
+        if (!event.ports || event.ports.length === 0) break;
+        const allowedIframes = Array.from(document.querySelectorAll("iframe"));
+        const isKnownChild = allowedIframes.some((el) => el.contentWindow === event.source);
+        if (!isKnownChild && event.origin !== window.location.origin) {
+          break;
+        }
+        await this.miapService.attachIframeBridgePort(event.ports[0]);
+        break;
+      }
 
       default:
         break;

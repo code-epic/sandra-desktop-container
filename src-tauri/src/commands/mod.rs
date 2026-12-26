@@ -18,3 +18,4 @@ pub mod loader;
 pub mod biometrics;
 pub mod mail_guard;
 pub mod mail_audit;
+pub mod miap;

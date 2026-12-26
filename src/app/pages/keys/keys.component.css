@@ -3216,3 +3216,21 @@ body.theme-verde-mate .transfer-modal-form .keys-field label {
   opacity: 1;
   transform: translateX(-50%) translateY(0);
 }
+
+/* MIAP dentro de bóveda */
+.keys-circle-btn.miap {
+  color: #2e7d32;
+  border-color: rgba(46, 125, 50, 0.24);
+  background: rgba(46, 125, 50, 0.08);
+}
+.keys-circle-btn.miap:hover,
+.keys-circle-btn.miap.active {
+  background: linear-gradient(135deg, #2e7d32, #10b981);
+  border-color: #2e7d32;
+  color: #ffffff;
+}
+.keys-panel.miap-keys-panel {
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 16px;
+}
