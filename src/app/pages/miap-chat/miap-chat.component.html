@@ -57,8 +57,8 @@
         *ngIf="connected"
         type="button"
         class="miap-btn danger"
-        (click)="disconnect()">
-        <i class="fas fa-power-off"></i> Desconectar
+        (click)="requestDisconnect()">
+        <i class="fas fa-power-off"></i> Cerrar sesión
       </button>
     </div>
   </header>
@@ -81,8 +81,8 @@
     <!-- Sidebar Izquierda: Invitaciones y Contactos -->
     <aside class="miap-contacts-pane">
       <div class="pane-head">
-        <span><i class="fas fa-users"></i> Contactos ({{ filteredPeers.length }})</span>
-        <button type="button" class="miap-mini-btn" (click)="refreshDirectory()" [disabled]="loadingPeers" title="Sincronizar contactos">
+        <span><i class="fas fa-users"></i> Contactos ({{ connected ? displayPeers.length : 0 }})</span>
+        <button type="button" class="miap-mini-btn" (click)="refreshDirectory()" [disabled]="!connected || loadingPeers" title="Sincronizar contactos">
           <i class="fas fa-rotate" [class.fa-spin]="loadingPeers"></i>
         </button>
       </div>
@@ -91,49 +91,88 @@
         <input type="text" [(ngModel)]="peerSearch" placeholder="Buscar usuario o SDC/Web…" />
       </div>
 
-      <!-- Invitaciones entrantes -->
-      <div class="invite-list" *ngIf="pendingInvites.length > 0">
-        <div class="invite-item" *ngFor="let inv of pendingInvites">
-          <div class="invite-title">
-            <i class="fas fa-bell"></i>
-            <strong>{{ inv.from_name || inv.from_login }}</strong>
-            <span>({{ inv.from_transport }}) · <code>miap://{{ inv.code }}</code></span>
-          </div>
-          <div class="invite-actions">
-            <button type="button" class="miap-btn xs primary" (click)="acceptInvite(inv)">Aceptar</button>
-            <button type="button" class="miap-btn xs ghost" (click)="rejectInvite(inv)">Rechazar</button>
-          </div>
-        </div>
-      </div>
-
-      <div class="contacts-scroll">
+      <div class="contacts-scroll" *ngIf="connected; else disconnectedPeersTpl">
         <div
           class="contact-row"
-          *ngFor="let peer of filteredPeers"
-          [class.active]="activePeer?.login === peer.login">
+          *ngFor="let peer of displayPeers; trackBy: trackByLogin"
+          [class.active]="activePeer?.login === peer.login"
+          [class.has-invite]="!!pendingInviteForPeer(peer.login)">
           <div class="contact-main">
             <div class="contact-name">
-              <span class="dot" [class.busy]="peer.presence === 'in_private_channel'"></span>
+              <span class="dot" [class.busy]="peer.presence === 'in_private_channel'" [class.miap]="peer.miapOnline"></span>
               <strong>{{ peer.displayName }}</strong>
+              <span class="peer-state-tag" *ngIf="pendingInviteForPeer(peer.login) || peer.pendingInvite">
+                <i class="fas fa-bell"></i> Invitación
+              </span>
+              <span class="peer-state-tag" *ngIf="isOutgoingInviteFor(peer.login)">Esperando…</span>
+              <span class="peer-state-tag live" *ngIf="status && activePeer?.login === peer.login">En sesión</span>
+              <span class="peer-state-tag miap" *ngIf="!pendingInviteForPeer(peer.login) && !isOutgoingInviteFor(peer.login) && !peer.pendingInvite && peer.miapOnline && !(status && activePeer?.login === peer.login)">MIAP</span>
             </div>
             <div class="contact-meta">
               &#64;{{ peer.login }} · {{ peer.transports.join('/') }}
+              <ng-container *ngIf="pendingInviteForPeer(peer.login) as pi"> · <code>miap://{{ pi.code }}</code></ng-container>
             </div>
           </div>
-          <button
-            type="button"
-            class="miap-btn xs subtle"
-            (click)="invitePeer(peer)"
-            [disabled]="connecting"
-            title="Invitar a canal privado MIAP">
-            <i class="fas fa-shield-halved"></i> Invitar
-          </button>
+          <ng-container *ngIf="pendingInviteForPeer(peer.login) as peerInv; else peerActionTpl">
+            <div class="invite-icon-actions">
+              <button
+                type="button"
+                class="miap-action-circle accept"
+                (click)="acceptInvite(peerInv)"
+                title="Aceptar invitación"
+                aria-label="Aceptar invitación">
+                <i class="fas fa-check"></i>
+              </button>
+              <button
+                type="button"
+                class="miap-action-circle reject"
+                (click)="rejectInvite(peerInv)"
+                title="Descartar invitación"
+                aria-label="Descartar invitación">
+                <i class="fas fa-xmark"></i>
+              </button>
+            </div>
+          </ng-container>
+          <ng-template #peerActionTpl>
+            <button
+              *ngIf="isOutgoingInviteFor(peer.login)"
+              type="button"
+              class="miap-action-circle reject"
+              (click)="cancelOutgoingInvite()"
+              title="Cancelar invitación enviada"
+              aria-label="Cancelar invitación enviada">
+              <i class="fas fa-xmark"></i>
+            </button>
+            <button
+              *ngIf="!status && !outgoingInvitePeerLogin"
+              type="button"
+              class="miap-btn xs invite"
+              (click)="invitePeer(peer)"
+              [disabled]="connecting"
+              title="Invitar a canal privado MIAP">
+              <i class="fas fa-paper-plane"></i> Invitar
+            </button>
+            <button
+              *ngIf="status && activePeer?.login === peer.login"
+              type="button"
+              class="miap-action-circle reject"
+              (click)="closePeerChannel()"
+              title="Cerrar canal con este contacto"
+              aria-label="Cerrar canal con este contacto">
+              <i class="fas fa-xmark"></i>
+            </button>
+          </ng-template>
         </div>
 
-        <div class="empty-contacts" *ngIf="filteredPeers.length === 0">
-          Sin pares conectados. Actualiza cuando v2consola u otro SDC estén en línea.
+        <div class="empty-contacts" *ngIf="displayPeers.length === 0">
+          Sin usuarios conectados al canal privado.
         </div>
       </div>
+      <ng-template #disconnectedPeersTpl>
+        <div class="empty-contacts">
+          Pulsa <strong>Conectar al servidor</strong> para ver los usuarios disponibles en el canal MIAP.
+        </div>
+      </ng-template>
     </aside>
 
     <!-- Área Principal de Chat Privado -->
@@ -150,63 +189,27 @@
       </div>
 
       <div class="chat-messages" #chatScroll>
-        <div
-          class="chat-msg"
-          *ngFor="let m of messages"
-          [class.is-local]="m.from === 'local'"
-          [class.is-remote]="m.from === 'remote'"
-          [class.is-system]="m.from === 'system'">
-          <div class="msg-bubble">
-            <div class="msg-badge-row" *ngIf="m.from !== 'system'">
-              <span class="media-badge" [attr.data-kind]="m.mediaClass">{{ mediaBadgeLabel(m.mediaClass) }}</span>
-              <span class="msg-time">{{ m.at | date:'HH:mm:ss' }}</span>
-            </div>
-
-            <ng-container *ngIf="m.fileRef; else textMsgTpl">
-              <div class="file-card">
-                <div class="file-head">
-                  <span class="file-type-icon" [attr.data-kind]="m.mediaClass">
-                    <i *ngIf="!m.isLoading" [class]="fileIconClass(m.mediaClass, m.fileRef.orig_name)"></i>
-                    <i *ngIf="m.isLoading" class="fas fa-spinner fa-spin"></i>
-                  </span>
-                  <div class="file-meta">
-                    <strong>{{ m.fileRef.orig_name }}</strong>
-                    <small>{{ m.sizeLabel }}</small>
-                  </div>
-                </div>
-                <div class="unknown-format-note" *ngIf="m.mediaClass === 'unknown'">
-                  <i class="fas fa-circle-info"></i>
-                  Formato no soportado para vista en plataforma; se descargará al abrir.
-                </div>
-                <img
-                  *ngIf="m.inlinePreviewUrl"
-                  [src]="m.inlinePreviewUrl"
-                  [alt]="m.fileRef.orig_name"
-                  class="inline-img-preview"
-                  (click)="viewFileInRam(m)"
-                  title="Clic para abrir en pestaña completa" />
-                <div class="file-actions">
-                  <button type="button" class="miap-btn xs primary" (click)="viewFileInRam(m)" [disabled]="m.isLoading">
-                    <i class="fas" [class.fa-spinner]="m.isLoading" [class.fa-spin]="m.isLoading" [class.fa-download]="!m.isLoading && m.mediaClass === 'unknown'" [class.fa-up-right-from-square]="!m.isLoading && m.mediaClass !== 'unknown'"></i>
-                    {{ m.isLoading ? 'Descifrando…' : (m.mediaClass === 'unknown' ? 'Descargar' : 'Ver en pestaña') }}
-                  </button>
-                  <button
-                    *ngIf="m.from === 'remote'"
-                    type="button"
-                    class="miap-btn xs subtle"
-                    (click)="promptSaveToVault(m)"
-                    [disabled]="m.isLoading"
-                    title="Cifrar y guardar en la Bóveda">
-                    <i class="fas fa-vault"></i> Bóveda
-                  </button>
-                </div>
-              </div>
-            </ng-container>
-            <ng-template #textMsgTpl>
-              <div class="msg-text">{{ m.text }}</div>
-            </ng-template>
+        <ng-container *ngFor="let bMsg of bubbleMessages">
+          <app-chat-bubble
+            [message]="bMsg"
+            [allowDownload]="false"
+            (previewAttachment)="onBubblePreview($event)"
+            (downloadAttachment)="onBubbleDownload($event)"
+            (retryAttachment)="onBubbleRetry($event)">
+          </app-chat-bubble>
+          <div
+            *ngIf="bMsg.direction === 'incoming' && bMsg.attachments?.length && msgById.get(bMsg.id) as rawMsg"
+            style="display:flex; justify-content:flex-start; margin: -6px 0 8px 6px;">
+            <button
+              type="button"
+              class="miap-btn xs subtle"
+              (click)="promptSaveToVault(rawMsg)"
+              [disabled]="rawMsg.isLoading"
+              title="Cifrar y guardar en la Bóveda">
+              <i class="fas fa-vault"></i> Guardar en Bóveda
+            </button>
           </div>
-        </div>
+        </ng-container>
 
         <div class="chat-empty" *ngIf="messages.length === 0">
           <i class="fas fa-lock"></i>
@@ -356,24 +359,60 @@
     </div>
   </div>
 
-  <!-- MODAL 4: Visor Efímero en RAM (y Salvar a disco solo si viene de Bóveda) -->
-  <div class="miap-modal-backdrop" *ngIf="previewModal" (click)="closePreviewModal()">
-    <div class="miap-modal lg" (click)="$event.stopPropagation()">
+  <!-- MODAL 4: Visor Efímero Integrado en View (con barra de progreso y animación, sin descarga) -->
+  <div class="miap-modal-backdrop animated-fade" *ngIf="viewerLoading || previewModal" (click)="closePreviewModal()" (contextmenu)="$event.preventDefault()">
+    <div class="miap-modal lg animated-pop" (click)="$event.stopPropagation()">
       <div class="miap-modal-head">
         <div>
-          <h4><i class="fas fa-eye"></i> {{ previewModal.name }}</h4>
-          <small>{{ previewModal.fromVault ? 'Desde Bóveda' : 'Vista efímera en RAM (sin huella)' }} · {{ previewModal.sizeLabel }} · SHA-256 {{ previewModal.sha256Plain.slice(0, 12) }}…</small>
+          <h4><i class="fas fa-eye"></i> {{ previewModal?.name || 'Descifrando documento MIAP…' }}</h4>
+          <small *ngIf="previewModal">{{ previewModal.fromVault ? 'Desde Bóveda' : 'Vista efímera en RAM (sin huella)' }} · {{ previewModal.sizeLabel }} · SHA-256 {{ previewModal.sha256Plain.slice(0, 12) }}…</small>
         </div>
         <div class="proto-actions">
           <button type="button" class="miap-btn xs ghost" (click)="closePreviewModal()">Cerrar y limpiar RAM</button>
         </div>
       </div>
-      <div class="miap-modal-body preview-body">
-        <img *ngIf="previewModal.mediaClass === 'image' && previewModal.safeUrl" [src]="previewModal.safeUrl" [alt]="previewModal.name" class="preview-img" />
+      <div class="viewer-progress-wrap" *ngIf="viewerLoading">
+        <div class="viewer-progress-bar" [style.width.%]="viewerProgress || 35"></div>
+      </div>
+      <div class="miap-modal-body preview-body" *ngIf="previewModal" (contextmenu)="$event.preventDefault()">
+        <img *ngIf="previewModal.mediaClass === 'image' && previewModal.safeUrl" [src]="previewModal.safeUrl" [alt]="previewModal.name" class="preview-img" draggable="false" />
         <iframe *ngIf="previewModal.mediaClass === 'pdf' && previewModal.safeUrl" [src]="previewModal.safeUrl" class="preview-frame"></iframe>
-        <audio *ngIf="previewModal.mediaClass === 'audio' && previewModal.safeUrl" controls [src]="previewModal.safeUrl" class="preview-audio"></audio>
-        <video *ngIf="previewModal.mediaClass === 'video' && previewModal.safeUrl" controls [src]="previewModal.safeUrl" class="preview-video"></video>
+        <audio *ngIf="previewModal.mediaClass === 'audio' && previewModal.safeUrl" controls controlsList="nodownload" [src]="previewModal.safeUrl" class="preview-audio"></audio>
+        <video *ngIf="previewModal.mediaClass === 'video' && previewModal.safeUrl" controls controlsList="nodownload" [src]="previewModal.safeUrl" class="preview-video"></video>
         <pre *ngIf="previewModal.textContent !== undefined" class="preview-pre">{{ previewModal.textContent }}</pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 6: Confirmación Segura al Abandonar / Desconectar Bóveda -->
+  <div class="miap-modal-backdrop animated-fade" *ngIf="showDisconnectConfirm" (click)="cancelDisconnect()">
+    <div class="miap-modal sm animated-pop" (click)="$event.stopPropagation()">
+      <div class="miap-modal-head">
+        <h4><i class="fas fa-shield-halved"></i> Confirmar Cierre Seguro de Bóveda</h4>
+        <button type="button" class="miap-btn xs ghost" (click)="cancelDisconnect()">Cancelar</button>
+      </div>
+      <div class="miap-modal-body">
+        <p class="modal-hint">
+          Tienes una conversación privada activa. Por seguridad, al desconectar o bloquear la Bóveda toda la conversación y rastros en RAM se borrarán permanentemente.
+        </p>
+        <p class="modal-hint" *ngIf="chatFileMessages.length > 0">
+          Se detectaron <strong>{{ chatFileMessages.length }}</strong> documento(s) en la sesión actual. ¿Deseas cifrarlos y guardarlos en <strong>Recientes</strong> de la Bóveda antes de borrar el chat?
+        </p>
+        <div class="proto-actions" style="flex-wrap: wrap;">
+          <button
+            *ngIf="chatFileMessages.length > 0"
+            type="button"
+            class="miap-btn primary"
+            [disabled]="savingRecentsOnExit"
+            (click)="saveRecentsAndDisconnect()">
+            <i class="fas" [class.fa-spinner]="savingRecentsOnExit" [class.fa-spin]="savingRecentsOnExit" [class.fa-vault]="!savingRecentsOnExit"></i>
+            {{ savingRecentsOnExit ? 'Cifrando en Recientes…' : 'Guardar en Recientes y Desconectar' }}
+          </button>
+          <button type="button" class="miap-btn danger" [disabled]="savingRecentsOnExit" (click)="confirmWipeAndDisconnect()">
+            Borrar todo y Desconectar
+          </button>
+          <button type="button" class="miap-btn ghost" [disabled]="savingRecentsOnExit" (click)="cancelDisconnect()">Cancelar</button>
+        </div>
       </div>
     </div>
   </div>

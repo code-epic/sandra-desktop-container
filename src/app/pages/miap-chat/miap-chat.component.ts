@@ -13,6 +13,15 @@ import {
 } from '../../core/services/miap.service';
 import { SdcService } from '../../core/services/sdc.service';
 import { AudioService } from '../../core/services/audio.service';
+import { AppStateService } from '../../core/services/app-state.service';
+import { ChatBubbleComponent } from './components/chat-bubble/chat-bubble.component';
+import { MiapMediaLightboxComponent } from './components/chat-bubble/miap-media-lightbox.component';
+import {
+  BubbleAttachmentKind,
+  ChatBubbleAttachment,
+  ChatBubbleMessage,
+  LightboxMediaPayload
+} from './components/chat-bubble/chat-bubble.models';
 
 export type MiapMediaClass = 'text' | 'image' | 'pdf' | 'audio' | 'video' | 'doc' | 'unknown' | 'secret' | 'system';
 
@@ -56,6 +65,8 @@ interface MiapConnectedPeer {
   presence: string;
   transports: string[];
   miapCapable: boolean;
+  miapOnline: boolean;
+  pendingInvite: boolean;
   remoteAddr: string;
 }
 
@@ -117,7 +128,7 @@ const FORENSIC_STORAGE_KEY = 'sdc_miap_forensic_log_v1';
 @Component({
   selector: 'app-miap-chat',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, ChatBubbleComponent, MiapMediaLightboxComponent],
   templateUrl: './miap-chat.component.html',
   styleUrls: ['./miap-chat.component.css']
 })
@@ -170,59 +181,144 @@ export class MiapChatComponent implements OnInit, OnDestroy {
     category: string;
   } | null = null;
 
-  // Visor efímero en memoria RAM
+  // Visor efímero en memoria RAM con progreso y animación
   previewModal: PreviewModalState | null = null;
+  lightboxMedia: LightboxMediaPayload | null = null;
+  viewerLoading = false;
+  viewerProgress = 0;
+
+  bubbleMessages: ChatBubbleMessage[] = [];
+  readonly msgById = new Map<string, MiapMsg>();
+
+  // Confirmación segura al abandonar/desconectar Bóveda con conversación activa
+  showDisconnectConfirm = false;
+  savingRecentsOnExit = false;
+
+  // Estado de invitación saliente pendiente
+  outgoingInviteSessionId = '';
+  outgoingInvitePeerLogin = '';
 
   // Bóveda cifrada + Auditoría forense
   vaultDocs: VaultStoredDoc[] = [];
   forensicLog: ForensicAuditEntry[] = [];
 
-  private readonly activeBlobUrls = new Set<string>();
+  private get activeBlobUrls(): Set<string> {
+    return this.miap.vaultStore.activeBlobUrls;
+  }
+  private get openedMiapTabIds(): Set<string> {
+    return this.miap.vaultStore.openedMiapTabIds;
+  }
   private discoveryTimer: ReturnType<typeof setInterval> | null = null;
-  private unlistenRelay: UnlistenFn | null = null;
+  private detachVaultConsumers: (() => void) | null = null;
 
   constructor(
     private miap: MiapService,
     private sdc: SdcService,
     private audio: AudioService,
+    private appState: AppStateService,
     private sanitizer: DomSanitizer,
     private zone: NgZone
   ) {}
 
   async ngOnInit(): Promise<void> {
-    this.sessionId = this.randomSessionId();
-    this.bearerToken = this.resolveJwt() || '';
     this.loadVaultAndForensic();
 
-    this.unlistenRelay = await this.miap.onRelayEvent((ev) => {
-      this.zone.run(() => {
-        void this.handleRelayEvent(ev);
-      });
-    });
+    if (this.miap.vaultStore.initialized) {
+      this.restoreFromVaultStore();
+    } else {
+      this.sessionId = this.randomSessionId();
+      this.bearerToken = this.resolveJwt() || '';
+      await this.loadConnectionDefaults();
+      await this.generateMyKey(true);
+      this.miap.vaultStore.initialized = true;
+      this.syncToVaultStore();
+      this.pushTrace('Identidad X25519 lista en Bóveda Rust. Pulsa «Conectar al servidor» para sincronizar pares.');
+    }
 
-    await this.loadConnectionDefaults();
-    await this.generateMyKey(true);
-    await this.refreshDirectory();
+    this.detachVaultConsumers = await this.miap.attachVaultConsumers(
+      (ev) => {
+        this.zone.run(() => {
+          void this.handleRelayEvent(ev);
+        });
+      },
+      (sig) => {
+        this.zone.run(() => {
+          void this.handleSignalingEvent(sig);
+        });
+      }
+    );
+
+    if (this.connected) {
+      void this.refreshDirectory(true);
+    }
 
     this.discoveryTimer = setInterval(() => {
-      void this.refreshDirectory(true);
+      if (this.connected) {
+        void this.refreshDirectory(true);
+      }
     }, 6000);
-
-    this.pushTrace('Identidad X25519 lista en Bóveda Rust. Directorio sincronizado.');
   }
 
   ngOnDestroy(): void {
+    this.syncToVaultStore();
     if (this.discoveryTimer) {
       clearInterval(this.discoveryTimer);
       this.discoveryTimer = null;
     }
-    if (this.unlistenRelay) {
-      this.unlistenRelay();
-      this.unlistenRelay = null;
+    if (this.detachVaultConsumers) {
+      this.detachVaultConsumers();
+      this.detachVaultConsumers = null;
     }
     this.closePreviewModal();
-    this.revokeAllBlobs();
-    void this.disconnect(true);
+    // NO desconectar el relay ni cerrar las pestañas PDF/TXT abiertas al cambiar de pestaña dentro de SDC.
+  }
+
+  private syncToVaultStore(): void {
+    const s = this.miap.vaultStore;
+    s.initialized = true;
+    s.sessionId = this.sessionId;
+    s.localPublic = this.localPublic;
+    s.peerPublic = this.peerPublic;
+    s.apiHost = this.apiHost;
+    s.apiPort = this.apiPort;
+    s.wssHost = this.wssHost;
+    s.wssPort = this.wssPort;
+    s.bearerToken = this.bearerToken;
+    s.activeEndpoint = this.activeEndpoint;
+    s.status = this.status;
+    s.connected = this.connected;
+    s.outgoingInviteSessionId = this.outgoingInviteSessionId;
+    s.outgoingInvitePeerLogin = this.outgoingInvitePeerLogin;
+    s.connectedPeers = [...this.connectedPeers];
+    s.pendingInvites = [...this.pendingInvites];
+    s.activePeer = this.activePeer;
+    s.messages = [...this.messages];
+    s.traceLogs = [...this.traceLogs];
+  }
+
+  private restoreFromVaultStore(): void {
+    const s = this.miap.vaultStore;
+    this.sessionId = s.sessionId || this.randomSessionId();
+    this.localPublic = s.localPublic;
+    this.peerPublic = s.peerPublic;
+    this.apiHost = s.apiHost;
+    this.apiPort = s.apiPort;
+    this.wssHost = s.wssHost;
+    this.wssPort = s.wssPort;
+    this.bearerToken = s.bearerToken || this.resolveJwt() || '';
+    this.activeEndpoint = s.activeEndpoint;
+    this.status = s.status;
+    this.connected = s.connected;
+    this.outgoingInviteSessionId = s.outgoingInviteSessionId;
+    this.outgoingInvitePeerLogin = s.outgoingInvitePeerLogin;
+    this.connectedPeers = [...s.connectedPeers];
+    this.pendingInvites = [...s.pendingInvites];
+    this.activePeer = s.activePeer;
+    this.messages = [...s.messages];
+    this.traceLogs = [...s.traceLogs];
+    this.rebuildBubbleMessages();
+    this.scrollToBottom();
+    void this.loadConnectionDefaults();
   }
 
   get filteredPeers(): MiapConnectedPeer[] {
@@ -234,6 +330,91 @@ export class MiapChatComponent implements OnInit, OnDestroy {
         p.login.toLowerCase().includes(q) ||
         p.transports.join(' ').toLowerCase().includes(q)
     );
+  }
+
+  /** Una sola fila por contacto: invitaciones sin presencia aún se fusionan como contacto. */
+  get displayPeers(): MiapConnectedPeer[] {
+    const base = this.filteredPeers;
+    const known = new Set(base.map((p) => p.login.trim().toLowerCase()));
+    const q = this.peerSearch.trim().toLowerCase();
+    const extra: MiapConnectedPeer[] = [];
+    for (const inv of this.pendingInvites) {
+      const k = inv.from_login.trim().toLowerCase();
+      if (!k || known.has(k)) continue;
+      if (q && !k.includes(q) && !(inv.from_name || '').toLowerCase().includes(q)) continue;
+      known.add(k);
+      extra.push({
+        id: inv.from_login,
+        login: inv.from_login,
+        displayName: inv.from_name || inv.from_login,
+        role: inv.from_role,
+        domain: inv.from_domain,
+        status: 'online',
+        presence: 'miap_ready',
+        transports: [inv.from_transport || 'Web'],
+        miapCapable: true,
+        miapOnline: true,
+        pendingInvite: true,
+        remoteAddr: ''
+      });
+    }
+    return extra.length ? [...extra, ...base] : base;
+  }
+
+  trackByLogin(_: number, p: MiapConnectedPeer): string {
+    return p.login.toLowerCase();
+  }
+
+  private closingPeer = false;
+
+  /**
+   * Cierra sólo el canal entre pares (ambos extremos) y vuelve al directorio del servidor,
+   * borrando conversación, blobs y pestañas efímeras.
+   */
+  async closePeerChannel(notifyPeer = true): Promise<void> {
+    if (this.closingPeer) return;
+    this.closingPeer = true;
+    const peerLogin = this.activePeer?.login;
+    const sid = this.sessionId;
+    try {
+      if (notifyPeer && peerLogin && sid) {
+        const self = this.resolveSelfIdentity();
+        void this.sdc.apiPostRequest(
+          this.apiHost,
+          Number(this.apiPort),
+          'v1/api/sandra_send-message',
+          {
+            type: 'miap_signal',
+            clientId: '',
+            to: peerLogin,
+            from: self.login,
+            message: 'Canal privado MIAP cerrado',
+            meta: { session_id: sid, action: 'bye' }
+          },
+          '',
+          this.resolveJwt()
+        ).catch(() => {});
+      }
+      this.messages = [];
+      this.bubbleMessages = [];
+      this.closePreviewModal();
+      for (const tabId of this.openedMiapTabIds) {
+        this.appState.closeTab(tabId);
+      }
+      this.openedMiapTabIds.clear();
+      this.revokeAllBlobs();
+      this.activePeer = null;
+      this.peerPublic = '';
+      this.outgoingInviteSessionId = '';
+      this.outgoingInvitePeerLogin = '';
+      await this.reconnectIdleDirectory();
+      this.pushTrace(notifyPeer ? 'Canal entre pares cerrado. Conversación borrada de RAM.' : 'El par remoto cerró el canal. Conversación borrada de RAM.');
+      if (!notifyPeer) {
+        this.pushChat('system', 'system', `${peerLogin || 'El contacto'} cerró el canal privado.`);
+      }
+    } finally {
+      this.closingPeer = false;
+    }
   }
 
   get localBytes(): number {
@@ -265,6 +446,85 @@ export class MiapChatComponent implements OnInit, OnDestroy {
     return Boolean(this.connectionInfo?.has_jwt || this.bearerToken.trim() || this.manualTicket.trim());
   }
 
+  private async handleSignalingEvent(raw: any): Promise<void> {
+    if (!raw || !this.connected) return;
+    const msgType = String(raw?.type || raw?.Type || '').toLowerCase();
+    const meta = raw?.meta || {};
+    const sid = String(meta?.session_id || raw?.session_id || '').trim();
+    const fromLogin = String(meta?.from_login || raw?.from || raw?.From || '').trim();
+    const selfIds = this.getSelfIdentifiers();
+
+    if (msgType === 'miap_invite') {
+      if (!sid || !fromLogin || selfIds.has(fromLogin.toLowerCase())) return;
+      const exists = this.pendingInvites.some((i) => i.session_id === sid);
+      const nextInv: MiapPendingInvite = {
+        session_id: sid,
+        code: String(meta?.code || sid.slice(0, 8)),
+        from_login: fromLogin,
+        from_name: String(meta?.from_name || fromLogin),
+        from_role: String(meta?.from_role || 'Operador'),
+        from_domain: String(meta?.from_domain || 'sandra.core'),
+        from_transport: String(meta?.from_transport || 'Web')
+      };
+      this.pendingInvites = [
+        ...this.pendingInvites.filter((i) => i.from_login.toLowerCase() !== fromLogin.toLowerCase()),
+        nextInv
+      ];
+      if (!exists) {
+        this.audio.playSound('new_mail_priority');
+      }
+      void this.refreshDirectory(true);
+      this.syncToVaultStore();
+      return;
+    }
+
+    if (msgType === 'miap_signal') {
+      const action = String(meta?.action || meta?.status || '').toLowerCase();
+      if (action === 'cancel') {
+        this.pendingInvites = this.pendingInvites.filter(
+          (i) => (sid ? i.session_id !== sid : i.from_login.toLowerCase() !== fromLogin.toLowerCase())
+        );
+        this.syncToVaultStore();
+        return;
+      }
+      if (action === 'reject') {
+        const matchesOutgoing =
+          (sid && this.outgoingInviteSessionId === sid) ||
+          (fromLogin && this.outgoingInvitePeerLogin.toLowerCase() === fromLogin.toLowerCase());
+        if (matchesOutgoing) {
+          this.outgoingInviteSessionId = '';
+          this.outgoingInvitePeerLogin = '';
+          this.activePeer = null;
+          this.audio.playSound('warning');
+          this.pushChat('system', 'system', `Invitación rechazada por ${fromLogin || 'el contacto'}.`);
+          await this.reconnectIdleDirectory();
+        }
+        return;
+      }
+      if (action === 'bye') {
+        const matchesActive =
+          (sid && this.sessionId === sid) ||
+          (fromLogin && this.activePeer?.login?.toLowerCase() === fromLogin.toLowerCase());
+        if (matchesActive && this.status) {
+          await this.closePeerChannel(false);
+        }
+      }
+    }
+  }
+
+  private async reconnectIdleDirectory(): Promise<void> {
+    try {
+      await this.miap.disconnectRelay();
+    } catch {}
+    if (this.sessionId) {
+      await this.miap.close(this.sessionId).catch(() => {});
+    }
+    this.status = null;
+    this.sessionId = this.randomSessionId();
+    await this.connect();
+    this.syncToVaultStore();
+  }
+
   private async loadConnectionDefaults(): Promise<void> {
     try {
       const info = await this.miap.activeConnection();
@@ -279,14 +539,22 @@ export class MiapChatComponent implements OnInit, OnDestroy {
   private async handleRelayEvent(ev: MiapWsEvent): Promise<void> {
     if (ev.kind === 'control') {
       this.pushTrace(`RX ← ${ev.raw}`);
+      if (ev.verb === 'BYE') {
+        if (this.status) {
+          await this.closePeerChannel(false);
+        }
+      }
       return;
     }
     if (ev.kind === 'paired') {
       this.status = ev.status;
+      this.outgoingInviteSessionId = '';
+      this.outgoingInvitePeerLogin = '';
       this.peerPublic = ev.status.peer_public_b64 || this.peerPublic;
       this.audio.playSound('success');
       this.pushTrace(`Emparejado automáticamente (${ev.status.role}, SAS ${ev.status.fingerprint_sas}, epoch ${ev.status.epoch}).`);
       this.pushChat('system', 'system', `Túnel E2EE verificado (SAS ${ev.status.fingerprint_sas}). Comunicación protegida en RAM.`);
+      this.syncToVaultStore();
       return;
     }
     if (ev.kind === 'rotated' || ev.kind === 'rekeyed') {
@@ -507,7 +775,18 @@ export class MiapChatComponent implements OnInit, OnDestroy {
       await this.miap.sendEnvelope(sealed.envelope_hex);
 
       const mediaClass = this.classifyMedia(origMime, origName);
-      this.pushChat('local', mediaClass, origName, fileRef, this.formatBytes(out.meta.size_plain));
+      let inlinePreviewUrl: SafeResourceUrl | undefined;
+      if (mediaClass === 'image') {
+        const ext = (origName.split('.').pop() || '').toLowerCase();
+        const imgMime = origMime && origMime !== 'application/octet-stream'
+          ? origMime
+          : (ext === 'svg' ? 'image/svg+xml' : ext === 'gif' ? 'image/gif' : ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : 'image/png');
+        const blob = new Blob([plainBytes.slice().buffer], { type: imgMime });
+        const objUrl = URL.createObjectURL(blob);
+        this.activeBlobUrls.add(objUrl);
+        inlinePreviewUrl = this.sanitizer.bypassSecurityTrustResourceUrl(objUrl);
+      }
+      this.pushChat('local', mediaClass, origName, fileRef, this.formatBytes(out.meta.size_plain), undefined, inlinePreviewUrl);
       this.status = await this.miap.status(this.sessionId);
       this.recordForensic(
         fromVault ? 'COMPARTIDO_DESDE_BOVEDA' : 'SUBIDO_MIAP',
@@ -543,10 +822,88 @@ export class MiapChatComponent implements OnInit, OnDestroy {
     return new Uint8Array(plainVec);
   }
 
+  private openInPlatformTab(plainBytes: Uint8Array, name: string, mime: string, mediaClass: 'pdf' | 'doc'): void {
+    const ext = (name.split('.').pop() || '').toLowerCase();
+    const tabId = `miap-doc-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
+    this.openedMiapTabIds.add(tabId);
+
+    if (mediaClass === 'pdf') {
+      const blob = new Blob([plainBytes.slice().buffer], { type: 'application/pdf' });
+      plainBytes.fill(0);
+      const objectUrl = URL.createObjectURL(blob);
+      this.activeBlobUrls.add(objectUrl);
+      const safeUrl = this.sanitizer.bypassSecurityTrustResourceUrl(`${objectUrl}#toolbar=0&navpanes=0&scrollbar=1`);
+      this.appState.addTab({
+        id: tabId,
+        name,
+        icon: 'fas fa-file-pdf',
+        type: 'pdf-viewer',
+        content: safeUrl,
+        url: safeUrl,
+        blobUrl: objectUrl,
+        originalName: name,
+        isProtected: true,
+        isSavedToHistory: true,
+        showToolbar: false,
+        zoomLevel: 1.0,
+        mimeType: 'application/pdf',
+        source: 'MIAP'
+      });
+      return;
+    }
+
+    const decodedText = new TextDecoder('utf-8', { fatal: false }).decode(plainBytes);
+    plainBytes.fill(0);
+    if (ext === 'csv') {
+      const lines = decodedText.split(/\r?\n/).filter((l) => l.length > 0);
+      const rows = lines.map((l) => l.split(','));
+      const header = rows.length > 0 ? rows[0] : [];
+      const bodyRows = rows.length > 1 ? rows.slice(1) : [];
+      this.appState.addTab({
+        id: tabId,
+        name,
+        icon: 'fas fa-file-csv',
+        type: 'csv-viewer',
+        csvHeader: header,
+        csvRows: bodyRows,
+        csvFilteredRows: bodyRows,
+        originalName: name,
+        isProtected: true,
+        isSavedToHistory: true,
+        showToolbar: false,
+        mimeType: mime || 'text/csv',
+        source: 'MIAP'
+      });
+      return;
+    }
+
+    const txtLines = decodedText.split(/\r?\n/);
+    this.appState.addTab({
+      id: tabId,
+      name,
+      icon: 'fas fa-file-lines',
+      type: 'file-viewer',
+      txtContent: decodedText,
+      txtFilteredContent: decodedText,
+      txtLines,
+      txtTotalLines: txtLines.length,
+      originalName: name,
+      isProtected: true,
+      isSavedToHistory: true,
+      showToolbar: false,
+      mimeType: mime || 'text/plain',
+      source: 'MIAP'
+    });
+  }
+
   private async hydrateInlineImagePreview(msgId: string, ref: MiapFileRef): Promise<void> {
     try {
       const plainBytes = await this.fetchAndDecryptRef(ref);
-      const blob = new Blob([plainBytes.slice().buffer], { type: ref.orig_mime || 'image/png' });
+      const ext = (ref.orig_name.split('.').pop() || '').toLowerCase();
+      const imgMime = ref.orig_mime && ref.orig_mime !== 'application/octet-stream'
+        ? ref.orig_mime
+        : (ext === 'svg' ? 'image/svg+xml' : ext === 'gif' ? 'image/gif' : ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : 'image/png');
+      const blob = new Blob([plainBytes.slice().buffer], { type: imgMime });
       plainBytes.fill(0);
       const objectUrl = URL.createObjectURL(blob);
       this.activeBlobUrls.add(objectUrl);
@@ -555,6 +912,8 @@ export class MiapChatComponent implements OnInit, OnDestroy {
         this.messages = this.messages.map((m) =>
           m.id === msgId ? { ...m, inlinePreviewUrl: safeUrl, rawObjectUrl: objectUrl } : m
         );
+        this.rebuildBubbleMessages();
+        this.scrollToBottom();
       });
     } catch {}
   }
@@ -563,21 +922,34 @@ export class MiapChatComponent implements OnInit, OnDestroy {
     if (!msg.fileRef || msg.isLoading) return;
     this.error = '';
     this.setMsgLoading(msg.id, true);
+    this.viewerLoading = true;
+    this.viewerProgress = 15;
+    const progTimer = setInterval(() => {
+      if (this.viewerProgress < 88) this.viewerProgress += 12;
+    }, 120);
     try {
       const plainBytes = await this.fetchAndDecryptRef(msg.fileRef);
-      const blob = new Blob([plainBytes.slice().buffer], { type: msg.fileRef.orig_mime || 'application/octet-stream' });
-      plainBytes.fill(0);
-      const objectUrl = URL.createObjectURL(blob);
-      this.activeBlobUrls.add(objectUrl);
+      this.viewerProgress = 100;
       const mc = this.classifyMedia(msg.fileRef.orig_mime, msg.fileRef.orig_name);
       if (mc === 'unknown') {
+        const blob = new Blob([plainBytes.slice().buffer], { type: msg.fileRef.orig_mime || 'application/octet-stream' });
+        plainBytes.fill(0);
+        const objectUrl = URL.createObjectURL(blob);
+        this.activeBlobUrls.add(objectUrl);
         const a = document.createElement('a');
         a.href = objectUrl;
         a.download = msg.fileRef.orig_name || 'archivo.bin';
         a.click();
+      } else if (mc === 'pdf' || mc === 'doc') {
+        this.openInPlatformTab(plainBytes, msg.fileRef.orig_name, msg.fileRef.orig_mime, mc);
       } else {
-        const targetUrl = mc === 'pdf' ? `${objectUrl}#toolbar=0&navpanes=0` : objectUrl;
-        window.open(targetUrl, '_blank', 'noopener');
+        this.openPreviewFromBytes(
+          plainBytes,
+          msg.fileRef.orig_name,
+          msg.fileRef.orig_mime,
+          msg.fileRef.sha256_plain,
+          false
+        );
       }
       this.recordForensic(
         'RECIBIDO_RAM',
@@ -588,12 +960,90 @@ export class MiapChatComponent implements OnInit, OnDestroy {
     } catch (e: any) {
       this.error = `No se pudo abrir en memoria: ${String(e?.message || e)}`;
     } finally {
+      clearInterval(progTimer);
+      this.viewerLoading = false;
+      this.viewerProgress = 0;
       this.setMsgLoading(msg.id, false);
     }
   }
 
   private setMsgLoading(msgId: string, loading: boolean): void {
     this.messages = this.messages.map((m) => (m.id === msgId ? { ...m, isLoading: loading } : m));
+    this.rebuildBubbleMessages();
+  }
+
+  private rebuildBubbleMessages(): void {
+    this.msgById.clear();
+    const out: ChatBubbleMessage[] = [];
+    for (let i = 0; i < this.messages.length; i++) {
+      const m = this.messages[i];
+      this.msgById.set(m.id, m);
+      const prev = i > 0 ? this.messages[i - 1] : null;
+      const next = i < this.messages.length - 1 ? this.messages[i + 1] : null;
+
+      const samePrev = Boolean(prev) && prev!.from === m.from && Math.abs(m.at.getTime() - prev!.at.getTime()) <= 120_000;
+      const sameNext = Boolean(next) && next!.from === m.from && Math.abs(next!.at.getTime() - m.at.getTime()) <= 120_000;
+      const stackPosition = samePrev && sameNext ? 'middle' : samePrev ? 'last' : sameNext ? 'first' : 'single';
+      const dateSeparator = !prev || prev.at.toDateString() !== m.at.toDateString() ? this.formatDateSeparator(m.at) : undefined;
+
+      const attachments: ChatBubbleAttachment[] = [];
+      if (m.fileRef) {
+        const kind: BubbleAttachmentKind =
+          m.mediaClass === 'image' || m.mediaClass === 'pdf' || m.mediaClass === 'audio' || m.mediaClass === 'video' || m.mediaClass === 'doc'
+            ? m.mediaClass
+            : 'unknown';
+        attachments.push({
+          id: m.id,
+          kind,
+          name: m.fileRef.orig_name,
+          mime: m.fileRef.orig_mime,
+          sizeBytes: m.fileRef.size_plain,
+          sizeLabel: m.sizeLabel || this.formatBytes(m.fileRef.size_plain),
+          previewUrl: m.inlinePreviewUrl,
+          loading: m.isLoading
+        });
+      }
+
+      out.push({
+        id: m.id,
+        senderId: m.from === 'local' ? 'self' : (this.activePeer?.login || 'peer'),
+        senderName: m.from === 'local' ? 'Tú' : (this.activePeer?.displayName || 'Par'),
+        timestamp: m.at,
+        status: 'delivered',
+        direction: m.from === 'system' ? 'system' : m.from === 'local' ? 'outgoing' : 'incoming',
+        type: attachments.length > 0 ? (attachments[0].kind === 'image' ? 'image' : attachments[0].kind === 'pdf' ? 'pdf' : 'file') : 'text',
+        text: m.fileRef ? undefined : m.text,
+        attachments: attachments.length > 0 ? attachments : undefined,
+        encrypted: true,
+        stackPosition,
+        dateSeparator
+      });
+    }
+    this.bubbleMessages = out;
+  }
+
+  private formatDateSeparator(d: Date): string {
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const target = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    if (target === today) return 'Hoy';
+    if (today - target === 86_400_000) return 'Ayer';
+    return d.toLocaleDateString('es-ES', { day: '2-digit', month: 'short', year: 'numeric' });
+  }
+
+  onBubblePreview(ev: { message: ChatBubbleMessage }): void {
+    const raw = this.msgById.get(ev.message.id);
+    if (raw) void this.viewFileInRam(raw);
+  }
+
+  onBubbleDownload(ev: { message: ChatBubbleMessage }): void {
+    const raw = this.msgById.get(ev.message.id);
+    if (raw) void this.viewFileInRam(raw);
+  }
+
+  onBubbleRetry(ev: { message: ChatBubbleMessage }): void {
+    const raw = this.msgById.get(ev.message.id);
+    if (raw) void this.viewFileInRam(raw);
   }
 
   async promptSaveToVault(msg: MiapMsg): Promise<void> {
@@ -656,6 +1106,8 @@ export class MiapChatComponent implements OnInit, OnDestroy {
   }
 
   async openVaultDoc(doc: VaultStoredDoc): Promise<void> {
+    this.viewerLoading = true;
+    this.viewerProgress = 30;
     try {
       const plainVec = await this.miap.decryptBucketPayload({
         cipher_bytes: this.base64ToBytes(doc.cipherB64),
@@ -665,15 +1117,18 @@ export class MiapChatComponent implements OnInit, OnDestroy {
         sha256_cipher: doc.sha256Cipher,
         orig_mime: doc.origMime
       });
+      this.viewerProgress = 100;
       const plainBytes = new Uint8Array(plainVec);
-      const blob = new Blob([plainBytes.slice().buffer], { type: doc.origMime || 'application/octet-stream' });
-      plainBytes.fill(0);
-      const objectUrl = URL.createObjectURL(blob);
-      this.activeBlobUrls.add(objectUrl);
-      const targetUrl = doc.mediaClass === 'pdf' ? `${objectUrl}#toolbar=0&navpanes=0` : objectUrl;
-      window.open(targetUrl, '_blank', 'noopener');
+      if (doc.mediaClass === 'pdf' || doc.mediaClass === 'doc') {
+        this.openInPlatformTab(plainBytes, doc.origName, doc.origMime, doc.mediaClass);
+      } else {
+        this.openPreviewFromBytes(plainBytes, doc.origName, doc.origMime, doc.sha256Plain, true);
+      }
     } catch (e: any) {
       this.error = `Error abriendo documento de Bóveda: ${String(e?.message || e)}`;
+    } finally {
+      this.viewerLoading = false;
+      this.viewerProgress = 0;
     }
   }
 
@@ -711,6 +1166,7 @@ export class MiapChatComponent implements OnInit, OnDestroy {
     }
     plainBytes.fill(0);
 
+    const rawSafeSrc = mediaClass === 'pdf' ? `${objectUrl}#toolbar=0&navpanes=0&scrollbar=1` : objectUrl;
     this.previewModal = {
       name,
       mime: mime || 'application/octet-stream',
@@ -718,7 +1174,7 @@ export class MiapChatComponent implements OnInit, OnDestroy {
       sizeLabel: this.formatBytes(blob.size),
       sha256Plain,
       objectUrl,
-      safeUrl: this.sanitizer.bypassSecurityTrustResourceUrl(objectUrl),
+      safeUrl: this.sanitizer.bypassSecurityTrustResourceUrl(rawSafeSrc),
       textContent,
       fromVault
     };
@@ -765,19 +1221,25 @@ export class MiapChatComponent implements OnInit, OnDestroy {
     text: string,
     fileRef?: MiapFileRef,
     sizeLabel?: string,
-    customId?: string
+    customId?: string,
+    inlinePreviewUrl?: SafeResourceUrl
   ): void {
     this.messages = [
       ...this.messages.slice(-120),
-      { id: customId || `${Date.now()}_${Math.random()}`, from, mediaClass, text, at: new Date(), fileRef, sizeLabel }
+      { id: customId || `${Date.now()}_${Math.random()}`, from, mediaClass, text, at: new Date(), fileRef, sizeLabel, inlinePreviewUrl }
     ];
+    this.rebuildBubbleMessages();
+    this.scrollToBottom();
+  }
+
+  private scrollToBottom(): void {
     setTimeout(() => {
       try {
         if (this.chatScroll?.nativeElement) {
           this.chatScroll.nativeElement.scrollTop = this.chatScroll.nativeElement.scrollHeight;
         }
       } catch {}
-    }, 30);
+    }, 60);
   }
 
   private pushTrace(text: string): void {
@@ -880,12 +1342,94 @@ export class MiapChatComponent implements OnInit, OnDestroy {
     }
   }
 
+  get chatFileMessages(): MiapMsg[] {
+    return this.messages.filter((m) => Boolean(m.fileRef));
+  }
+
+  requestDisconnect(): void {
+    if (this.messages.length > 0 || this.status !== null) {
+      this.showDisconnectConfirm = true;
+      return;
+    }
+    void this.disconnect(false);
+  }
+
+  cancelDisconnect(): void {
+    this.showDisconnectConfirm = false;
+  }
+
+  async saveRecentsAndDisconnect(): Promise<void> {
+    this.savingRecentsOnExit = true;
+    try {
+      for (const m of this.chatFileMessages) {
+        if (!m.fileRef) continue;
+        const alreadySaved = this.vaultDocs.some((d) => d.sha256Plain === m.fileRef!.sha256_plain);
+        if (alreadySaved) continue;
+        try {
+          const plainBytes = await this.fetchAndDecryptRef(m.fileRef);
+          const encrypted = await this.miap.encryptBucketPayload(plainBytes, m.fileRef.orig_mime);
+          plainBytes.fill(0);
+          const doc: VaultStoredDoc = {
+            id: `v_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`,
+            label: m.fileRef.orig_name,
+            category: 'Recientes',
+            origName: m.fileRef.orig_name,
+            origMime: m.fileRef.orig_mime,
+            mediaClass: this.classifyMedia(m.fileRef.orig_mime, m.fileRef.orig_name),
+            sizePlain: encrypted.meta.size_plain,
+            sizeLabel: this.formatBytes(encrypted.meta.size_plain),
+            sha256Plain: encrypted.meta.sha256_plain,
+            sha256Cipher: encrypted.meta.sha256_cipher,
+            dekB64: encrypted.meta.dek_b64,
+            nonceB64: encrypted.meta.nonce_b64,
+            cipherB64: this.bytesToBase64(new Uint8Array(encrypted.cipher_bytes)),
+            sourcePeer: this.activePeer?.displayName || this.activePeer?.login || 'Par MIAP',
+            savedAt: new Date().toISOString()
+          };
+          this.vaultDocs = [doc, ...this.vaultDocs];
+          this.recordForensic('GUARDADO_BOVEDA', doc.origName, doc.sha256Plain, doc.sha256Cipher);
+        } catch {}
+      }
+      this.persistVaultDocs();
+    } finally {
+      this.savingRecentsOnExit = false;
+      this.showDisconnectConfirm = false;
+      await this.disconnect(false);
+    }
+  }
+
+  async confirmWipeAndDisconnect(): Promise<void> {
+    this.showDisconnectConfirm = false;
+    await this.disconnect(false);
+  }
+
   async disconnect(silent = false): Promise<void> {
+    const peerToNotify = this.activePeer?.login;
+    const sid = this.sessionId;
     try {
       await this.miap.disconnectRelay();
     } catch {}
-    if (this.sessionId) {
-      await this.miap.close(this.sessionId).catch(() => {});
+    if (sid) {
+      await this.miap.close(sid).catch(() => {});
+    }
+    if (peerToNotify && sid) {
+      const self = this.resolveSelfIdentity();
+      const token = this.resolveJwt();
+      void this.sdc.apiPostRequest(
+        this.apiHost,
+        Number(this.apiPort),
+        'v1/api/sandra_send-message',
+        {
+          type: 'miap_signal',
+          clientId: '',
+          to: peerToNotify,
+          from: self.login,
+          message: 'Canal privado MIAP cerrado',
+          meta: { session_id: sid, action: 'bye' }
+        },
+        '',
+        token
+      ).catch(() => {});
     }
     this.wipeSessionTraces(silent ? '' : 'Desconectado. Chat y rastros en RAM limpiados.');
   }
@@ -895,12 +1439,23 @@ export class MiapChatComponent implements OnInit, OnDestroy {
     this.status = null;
     this.activeEndpoint = '';
     this.activePeer = null;
+    this.connectedPeers = [];
+    this.pendingInvites = [];
     this.messages = [];
+    this.bubbleMessages = [];
     this.draft = '';
     this.error = '';
     this.cancelSaveToVault();
     this.closePreviewModal();
+    for (const tabId of this.openedMiapTabIds) {
+      this.appState.closeTab(tabId);
+    }
+    this.openedMiapTabIds.clear();
     this.revokeAllBlobs();
+    this.outgoingInviteSessionId = '';
+    this.outgoingInvitePeerLogin = '';
+    this.miap.clearBufferedVaultEvents();
+    this.syncToVaultStore();
     if (traceReason) {
       this.pushTrace(traceReason);
     }
@@ -944,6 +1499,60 @@ export class MiapChatComponent implements OnInit, OnDestroy {
     return raw ? raw : null;
   }
 
+  private getSelfIdentifiers(): Set<string> {
+    const ids = new Set<string>();
+    const add = (val: unknown) => {
+      if (typeof val === 'string') {
+        const s = val.trim().toLowerCase();
+        if (s) ids.add(s);
+      }
+    };
+
+    add(this.connectionInfo?.self_login);
+
+    const token = this.resolveJwt();
+    if (token && token.split('.').length === 3) {
+      try {
+        const b64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+        const payload = JSON.parse(atob(b64));
+        add(payload?.login);
+        add(payload?.usuario);
+        add(payload?.user);
+        add(payload?.username);
+        add(payload?.preferred_username);
+        add(payload?.sub);
+        add(payload?.email);
+        add(payload?.cedula);
+        add(payload?.nombre);
+        add(payload?.name);
+        for (const container of [payload?.Usuario, payload?.usuario, payload?.user]) {
+          if (container && typeof container === 'object') {
+            add(container.Login);
+            add(container.login);
+            add(container.Usuario);
+            add(container.usuario);
+            add(container.Cedula);
+            add(container.cedula);
+            add(container.Nombre);
+            add(container.nombre);
+          }
+        }
+      } catch {}
+    }
+
+    return ids;
+  }
+
+  private isSelfPeer(peer: { id?: string; login?: string; displayName?: string }, selfIds: Set<string>): boolean {
+    const login = (peer.login || '').trim().toLowerCase();
+    const id = (peer.id || '').trim().toLowerCase();
+    const display = (peer.displayName || '').trim().toLowerCase();
+    if (login && selfIds.has(login)) return true;
+    if (id && selfIds.has(id)) return true;
+    if (display && selfIds.has(display)) return true;
+    return false;
+  }
+
   private resolveSelfIdentity(): { login: string; name: string } {
     const rustLogin = (this.connectionInfo?.self_login || '').trim();
     if (rustLogin) {
@@ -954,8 +1563,21 @@ export class MiapChatComponent implements OnInit, OnDestroy {
       try {
         const b64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
         const payload = JSON.parse(atob(b64));
-        const login = String(payload?.login || payload?.usuario || payload?.sub || '').trim();
-        const name = String(payload?.nombre || payload?.name || login).trim();
+        const login = String(
+          payload?.Usuario?.Login ||
+            payload?.Usuario?.login ||
+            payload?.usuario?.login ||
+            payload?.user?.login ||
+            payload?.login ||
+            payload?.usuario ||
+            payload?.username ||
+            payload?.preferred_username ||
+            payload?.sub ||
+            ''
+        ).trim();
+        const name = String(
+          payload?.Usuario?.Nombre || payload?.nombre || payload?.name || login
+        ).trim();
         if (login) return { login, name: name || login };
       } catch {}
     }
@@ -963,6 +1585,11 @@ export class MiapChatComponent implements OnInit, OnDestroy {
   }
 
   async refreshDirectory(silent = false): Promise<void> {
+    if (!this.connected) {
+      this.connectedPeers = [];
+      this.pendingInvites = [];
+      return;
+    }
     if (!this.apiHost || !this.apiPort) return;
     if (!silent) this.loadingPeers = true;
     const token = this.resolveJwt();
@@ -981,7 +1608,7 @@ export class MiapChatComponent implements OnInit, OnDestroy {
             : [];
 
       this.zone.run(() => {
-        const selfLogin = this.resolveSelfIdentity().login.toLowerCase();
+        const selfIds = this.getSelfIdentifiers();
         const prevInvCount = this.pendingInvites.length;
         this.connectedPeers = rawPeers
           .map((p: any) => ({
@@ -994,9 +1621,15 @@ export class MiapChatComponent implements OnInit, OnDestroy {
             presence: String(p?.presence || 'available'),
             transports: Array.isArray(p?.transports) ? p.transports : ['Web'],
             miapCapable: Boolean(p?.miap_capable ?? p?.miapCapable),
+            miapOnline: Boolean(p?.miap_online ?? p?.miapOnline),
+            pendingInvite: Boolean(p?.pending_invite ?? p?.pendingInvite),
             remoteAddr: String(p?.remote_addr || p?.mac_address || '')
           }))
-          .filter((p: MiapConnectedPeer) => p.login && p.login.toLowerCase() !== selfLogin);
+          .filter((p: MiapConnectedPeer) => {
+            if (!p.login) return false;
+            if (this.isSelfPeer(p, selfIds)) return false;
+            return Boolean(p.miapOnline) || p.presence === 'miap_ready' || p.presence === 'in_private_channel';
+          });
 
         const rawInvites = Array.isArray(invitesResp?.invites) ? invitesResp.invites : [];
         this.pendingInvites = rawInvites
@@ -1012,7 +1645,10 @@ export class MiapChatComponent implements OnInit, OnDestroy {
               from_transport: String(raw?.meta?.from_transport || 'Web')
             };
           })
-          .filter((i: MiapPendingInvite) => i.session_id && i.from_login);
+          .filter((i: MiapPendingInvite) => {
+            if (!i.session_id || !i.from_login) return false;
+            return !selfIds.has(i.from_login.trim().toLowerCase());
+          });
 
         if (this.pendingInvites.length > prevInvCount) {
           this.audio.playSound('new_mail_priority');
@@ -1023,16 +1659,74 @@ export class MiapChatComponent implements OnInit, OnDestroy {
     }
   }
 
+  pendingInviteForPeer(login: string): MiapPendingInvite | undefined {
+    const k = (login || '').trim().toLowerCase();
+    return this.pendingInvites.find((i) => i.from_login.trim().toLowerCase() === k);
+  }
+
+  isOutgoingInviteFor(login: string): boolean {
+    return (
+      !this.status &&
+      Boolean(this.outgoingInvitePeerLogin) &&
+      this.outgoingInvitePeerLogin.toLowerCase() === (login || '').trim().toLowerCase()
+    );
+  }
+
+  async cancelOutgoingInvite(): Promise<void> {
+    const targetLogin = this.outgoingInvitePeerLogin;
+    const sid = this.outgoingInviteSessionId || this.sessionId;
+    this.outgoingInviteSessionId = '';
+    this.outgoingInvitePeerLogin = '';
+    this.activePeer = null;
+
+    if (targetLogin && sid) {
+      const self = this.resolveSelfIdentity();
+      const token = this.resolveJwt();
+      await this.sdc.apiPostRequest(
+        this.apiHost,
+        Number(this.apiPort),
+        'v1/api/sandra_send-message',
+        {
+          type: 'miap_signal',
+          clientId: '',
+          to: targetLogin,
+          from: self.login,
+          message: 'Invitación MIAP cancelada',
+          meta: { session_id: sid, action: 'cancel' }
+        },
+        '',
+        token
+      ).catch(() => {});
+    }
+    this.pushChat('system', 'system', 'Invitación cancelada.');
+    await this.reconnectIdleDirectory();
+  }
+
   async invitePeer(peer: MiapConnectedPeer): Promise<void> {
     if (!peer?.login) return;
-    this.error = '';
-    this.activePeer = peer;
-    if (this.connected) {
-      await this.disconnect(true);
+    if (this.isSelfPeer(peer, this.getSelfIdentifiers())) {
+      this.error = 'No puedes enviarte una invitación a ti mismo.';
+      return;
     }
+    this.error = '';
+    try {
+      await this.miap.disconnectRelay();
+    } catch {}
+    if (this.sessionId) {
+      await this.miap.close(this.sessionId).catch(() => {});
+    }
+    this.status = null;
+    this.activePeer = peer;
     this.sessionId = this.randomSessionId();
+    this.outgoingInviteSessionId = this.sessionId;
+    this.outgoingInvitePeerLogin = peer.login;
+
     await this.connect();
-    if (!this.connected) return;
+    if (!this.connected) {
+      this.outgoingInviteSessionId = '';
+      this.outgoingInvitePeerLogin = '';
+      return;
+    }
 
     const self = this.resolveSelfIdentity();
     const token = this.resolveJwt();
@@ -1060,8 +1754,11 @@ export class MiapChatComponent implements OnInit, OnDestroy {
         '',
         token
       );
-      this.pushChat('system', 'system', `Invitación miap://${this.sessionId.slice(0, 8)} enviada a ${peer.displayName}. Esperando aceptación…`);
+      this.pushChat('system', 'system', `Invitación miap://${this.sessionId.slice(0, 8)} enviada a ${peer.displayName}. Esperando aprobación…`);
+      this.syncToVaultStore();
     } catch (e: any) {
+      this.outgoingInviteSessionId = '';
+      this.outgoingInvitePeerLogin = '';
       this.error = `No se pudo enviar invitación: ${String(e?.message || e)}`;
     }
   }
@@ -1070,9 +1767,15 @@ export class MiapChatComponent implements OnInit, OnDestroy {
     if (!inv?.session_id) return;
     this.error = '';
     this.pendingInvites = this.pendingInvites.filter((i) => i.session_id !== inv.session_id);
-    if (this.connected) {
-      await this.disconnect(true);
+    this.outgoingInviteSessionId = '';
+    this.outgoingInvitePeerLogin = '';
+    try {
+      await this.miap.disconnectRelay();
+    } catch {}
+    if (this.sessionId) {
+      await this.miap.close(this.sessionId).catch(() => {});
     }
+    this.status = null;
     this.sessionId = inv.session_id;
     this.activePeer = this.connectedPeers.find((p) => p.login.toLowerCase() === inv.from_login.toLowerCase()) || {
       id: inv.from_login,
@@ -1084,6 +1787,8 @@ export class MiapChatComponent implements OnInit, OnDestroy {
       presence: 'available',
       transports: [inv.from_transport || 'Web'],
       miapCapable: true,
+      miapOnline: true,
+      pendingInvite: false,
       remoteAddr: ''
     };
 
@@ -1111,6 +1816,7 @@ export class MiapChatComponent implements OnInit, OnDestroy {
     await this.connect();
     if (this.connected) {
       this.pushChat('system', 'system', `Invitación miap://${inv.code} aceptada. Emparejando túnel E2EE…`);
+      this.syncToVaultStore();
     }
   }
 

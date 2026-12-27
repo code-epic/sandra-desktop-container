@@ -1,0 +1,151 @@
+@if (message.dateSeparator) {
+  <div class="cb-date-pill-wrap">
+    <span class="cb-date-pill">{{ message.dateSeparator }}</span>
+  </div>
+}
+
+@if (message.direction === 'system') {
+  <div class="cb-system-row">
+    <div class="cb-system-pill">
+      @if (message.encrypted) {
+        <svg class="cb-lock-svg" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+          <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+        </svg>
+      }
+      <span>{{ message.text }}</span>
+    </div>
+  </div>
+} @else {
+  <div
+    class="cb-row"
+    [class.outgoing]="message.direction === 'outgoing'"
+    [class.incoming]="message.direction === 'incoming'"
+    [class.stacked]="isStacked">
+    <div
+      class="cb-bubble"
+      [class.has-tail]="showTail"
+      [class.image-only]="isImageOnlyNoCaption">
+
+      @if (message.replyTo) {
+        <div class="cb-reply">
+          <strong>{{ message.replyTo.senderName }}</strong>
+          <span>{{ message.replyTo.previewText }}</span>
+        </div>
+      }
+
+      <!-- Imágenes (individual o mosaico 2x2) -->
+      @if (imageAttachments.length > 0) {
+        <div class="cb-media-grid" [class.mosaic]="imageAttachments.length > 1">
+          @for (img of imageAttachments.slice(0, 4); track img.id; let idx = $index) {
+            <div class="cb-img-wrap" (click)="!img.loading && !img.error && previewAttachment.emit({ message: message, attachment: img })">
+              @if (img.loading) {
+                <div class="cb-skeleton">
+                  <span class="cb-spinner"></span>
+                </div>
+              } @else if (img.error) {
+                <div class="cb-att-error">
+                  <span>{{ img.error }}</span>
+                  <button type="button" class="cb-retry-btn" (click)="$event.stopPropagation(); retryAttachment.emit({ message: message, attachment: img })">Reintentar</button>
+                </div>
+              } @else if (img.previewUrl) {
+                <img [src]="img.previewUrl" [alt]="img.name" loading="lazy" />
+                @if (idx === 3 && imageAttachments.length > 4) {
+                  <div class="cb-mosaic-more">+{{ imageAttachments.length - 4 }}</div>
+                }
+              }
+            </div>
+          }
+        </div>
+      }
+
+      <!-- Tarjetas PDF y otros archivos -->
+      @for (att of nonImageAttachments; track att.id) {
+        <div class="cb-file-card" [class.is-pdf]="att.kind === 'pdf'">
+          <div class="cb-file-icon">
+            @if (att.loading) {
+              <span class="cb-spinner sm"></span>
+            } @else if (att.kind === 'pdf') {
+              <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                <polyline points="14 2 14 8 20 8"></polyline>
+                <path d="M8 15h2a1.5 1.5 0 0 0 0-3H8v5"></path>
+              </svg>
+            } @else {
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                <polyline points="14 2 14 8 20 8"></polyline>
+              </svg>
+            }
+          </div>
+
+          <div class="cb-file-info">
+            <div class="cb-file-name" [title]="att.name">{{ att.name }}</div>
+            <div class="cb-file-sub">
+              {{ att.sizeLabel }} · {{ att.kind === 'pdf' ? 'PDF' : att.kind.toUpperCase() }}
+              @if (att.pageCount) { · {{ att.pageCount }} pág. }
+            </div>
+            @if (att.error) {
+              <div class="cb-file-err">
+                {{ att.error }}
+                <button type="button" class="cb-retry-link" (click)="retryAttachment.emit({ message: message, attachment: att })">Reintentar</button>
+              </div>
+            }
+          </div>
+
+          <div class="cb-file-actions">
+            @if (att.kind === 'pdf' || att.kind === 'audio' || att.kind === 'video' || att.kind === 'doc') {
+              <button
+                type="button"
+                class="cb-action-btn"
+                [disabled]="att.loading"
+                (click)="previewAttachment.emit({ message: message, attachment: att })"
+                title="Previsualizar">
+                Ver
+              </button>
+            }
+            @if (allowDownload || att.kind === 'unknown') {
+              <button
+                type="button"
+                class="cb-action-btn"
+                [disabled]="att.loading"
+                (click)="downloadAttachment.emit({ message: message, attachment: att })"
+                title="Descargar">
+                Descargar
+              </button>
+            }
+          </div>
+        </div>
+      }
+
+      <!-- Texto + Metadata flotante estilo WhatsApp -->
+      <div class="cb-text-wrap" [class.has-text]="!!message.text">
+        @if (message.text) {
+          <span class="cb-text" [innerHTML]="formatRichText(message.text)"></span>
+        }
+        <span class="cb-meta" [class.overlay]="isImageOnlyNoCaption">
+          @if (message.encrypted) {
+            <svg class="cb-lock-svg" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" title="Cifrado MIAP 1.0">
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+              <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+            </svg>
+          }
+          <span class="cb-time">{{ message.timestamp | date:'HH:mm' }}</span>
+          @if (message.direction === 'outgoing') {
+            <span class="cb-status" [attr.data-status]="message.status">
+              @if (message.status === 'sending') {
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15 14"></polyline></svg>
+              } @else if (message.status === 'sent') {
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"></polyline></svg>
+              } @else if (message.status === 'delivered' || message.status === 'read') {
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="18 6 7 17 2 12"></polyline><polyline points="22 10 13 19 11 17"></polyline></svg>
+              } @else if (message.status === 'error') {
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+              }
+            </span>
+          }
+        </span>
+      </div>
+    </div>
+  </div>
+}

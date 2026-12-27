@@ -92,11 +92,114 @@ export type MiapWsEvent =
   | { kind: 'closed'; reason: string }
   | { kind: 'error'; message: string };
 
+export interface MiapVaultPersistentStore {
+  initialized: boolean;
+  sessionId: string;
+  localPublic: string;
+  peerPublic: string;
+  apiHost: string;
+  apiPort: number;
+  wssHost: string;
+  wssPort: number;
+  bearerToken: string;
+  activeEndpoint: string;
+  status: MiapStatus | null;
+  connected: boolean;
+  outgoingInviteSessionId: string;
+  outgoingInvitePeerLogin: string;
+  connectedPeers: any[];
+  pendingInvites: any[];
+  activePeer: any | null;
+  messages: any[];
+  traceLogs: any[];
+  activeBlobUrls: Set<string>;
+  openedMiapTabIds: Set<string>;
+}
+
 @Injectable({ providedIn: 'root' })
 export class MiapService {
   private bridgePorts = new Set<MessagePort>();
   private bridgeRelayUnlisten: UnlistenFn | null = null;
   private activeSessionIdHex = '';
+
+  readonly vaultStore: MiapVaultPersistentStore = {
+    initialized: false,
+    sessionId: '',
+    localPublic: '',
+    peerPublic: '',
+    apiHost: 'localhost',
+    apiPort: 443,
+    wssHost: 'localhost',
+    wssPort: 8443,
+    bearerToken: '',
+    activeEndpoint: '',
+    status: null,
+    connected: false,
+    outgoingInviteSessionId: '',
+    outgoingInvitePeerLogin: '',
+    connectedPeers: [],
+    pendingInvites: [],
+    activePeer: null,
+    messages: [],
+    traceLogs: [],
+    activeBlobUrls: new Set<string>(),
+    openedMiapTabIds: new Set<string>()
+  };
+
+  private persistentListenersStarted = false;
+  private activeRelayConsumer: ((ev: MiapWsEvent) => void) | null = null;
+  private activeSignalConsumer: ((payload: any) => void) | null = null;
+  private bufferedRelayEvents: MiapWsEvent[] = [];
+  private bufferedSignalEvents: any[] = [];
+
+  async attachVaultConsumers(
+    relayHandler: (ev: MiapWsEvent) => void,
+    signalHandler: (payload: any) => void
+  ): Promise<() => void> {
+    if (!this.persistentListenersStarted) {
+      this.persistentListenersStarted = true;
+      await listen<MiapWsEvent>('miap-ws-event', (event) => {
+        if (this.activeRelayConsumer) {
+          this.activeRelayConsumer(event.payload);
+        } else if (this.vaultStore.connected) {
+          this.bufferedRelayEvents.push(event.payload);
+        }
+      });
+      await listen<any>('miap-signaling-event', (event) => {
+        if (this.activeSignalConsumer) {
+          this.activeSignalConsumer(event.payload);
+        } else if (this.vaultStore.connected) {
+          this.bufferedSignalEvents.push(event.payload);
+        }
+      });
+    }
+
+    this.activeRelayConsumer = relayHandler;
+    this.activeSignalConsumer = signalHandler;
+
+    const pendingRelay = this.bufferedRelayEvents.splice(0);
+    for (const ev of pendingRelay) {
+      relayHandler(ev);
+    }
+    const pendingSig = this.bufferedSignalEvents.splice(0);
+    for (const sig of pendingSig) {
+      signalHandler(sig);
+    }
+
+    return () => {
+      if (this.activeRelayConsumer === relayHandler) {
+        this.activeRelayConsumer = null;
+      }
+      if (this.activeSignalConsumer === signalHandler) {
+        this.activeSignalConsumer = null;
+      }
+    };
+  }
+
+  clearBufferedVaultEvents(): void {
+    this.bufferedRelayEvents = [];
+    this.bufferedSignalEvents = [];
+  }
 
   activeConnection(): Promise<MiapConnectionDefaults> {
     return invoke<MiapConnectionDefaults>('miap_active_connection');

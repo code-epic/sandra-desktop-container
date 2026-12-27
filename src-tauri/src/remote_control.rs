@@ -587,6 +587,10 @@ fn process_command(text: &str, app_handle: &AppHandle, connection_id: Option<i64
             "exec-fnx" => { handle_exec_fnx_msg(app_handle, &json); None }
             "exec-fnx-track" => { handle_exec_fnx_track_msg(app_handle, &json); None }
             "hsf" => { handle_hsf_msg(app_handle, &json); None }
+            "miap_invite" | "miap_signal" => {
+                let _ = app_handle.emit("miap-signaling-event", &json);
+                None
+            }
             "sdc_sync" => {
                 let msg = json["message"].as_str().unwrap_or("");
                 show_native_notification(app_handle, "Sandra Secure Mailbox", "Tienes correo pendiente por verificar en tu buzón seguro.");

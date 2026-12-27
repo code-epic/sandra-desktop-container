@@ -266,11 +266,23 @@ fn extract_login_from_jwt(jwt: Option<&str>) -> Option<String> {
         .or_else(|_| base64::engine::general_purpose::STANDARD.decode(payload_b64))
         .ok()?;
     let v: serde_json::Value = serde_json::from_slice(&decoded).ok()?;
-    for key in ["login", "usuario", "user", "sub", "preferred_username"] {
+    for key in ["login", "usuario", "user", "username", "preferred_username", "sub"] {
         if let Some(s) = v.get(key).and_then(|x| x.as_str()) {
             let trimmed = s.trim();
             if !trimmed.is_empty() {
                 return Some(trimmed.to_string());
+            }
+        }
+    }
+    for container in ["Usuario", "usuario", "user"] {
+        if let Some(obj) = v.get(container) {
+            for key in ["Login", "login", "Usuario", "usuario", "Cedula", "cedula"] {
+                if let Some(s) = obj.get(key).and_then(|x| x.as_str()) {
+                    let trimmed = s.trim();
+                    if !trimmed.is_empty() {
+                        return Some(trimmed.to_string());
+                    }
+                }
             }
         }
     }
