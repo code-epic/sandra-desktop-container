@@ -1,4 +1,4 @@
-import { Component, OnInit, OnChanges, SimpleChanges, Input, ViewChild, ElementRef, ChangeDetectorRef } from '@angular/core';
+import { Component, OnInit, OnChanges, SimpleChanges, Input, ViewChild, ElementRef, ChangeDetectorRef, HostListener } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ModalService } from '../../core/services/modal.service';
@@ -26,6 +26,15 @@ import { MailAuditService } from '../../core/services/mail-audit.service';
 import { ContactsService } from '../../core/services/contacts.service';
 import { MailDraftService } from '../../core/services/mail-draft.service';
 import { AudioService } from '../../core/services/audio.service';
+import {
+  DEFAULT_DOC_LAYOUT,
+  DocLayoutMeta,
+  extractDocumentEnvelope,
+  wrapCanonicalDocumentHtml,
+} from './document-editor/models/document-model';
+import { DocPdfExporterService } from './document-editor/services/doc-pdf-exporter.service';
+import { DocumentEditorComponent } from './document-editor/components/document-editor.component';
+import { DocumentReaderViewComponent } from './document-editor/components/document-reader-view.component';
 
 // Interfaz para la configuración de acceso
 interface SdcConfig {
@@ -38,7 +47,7 @@ interface SdcConfig {
 @Component({
   selector: 'app-security',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, DocumentEditorComponent, DocumentReaderViewComponent],
   templateUrl: './security.component.html',
   styleUrls: ['./security.component.css'],
 })
@@ -151,6 +160,19 @@ export class SecurityComponent implements OnInit, OnChanges {
   editorMode: 'html' | 'md' | 'json' | 'code' = 'html';
   formatSource = '';
   codeLang = 'text';
+
+  // Editor Word-Grade (DocumentEditorComponent desacoplado)
+  docLayout: DocLayoutMeta = { ...DEFAULT_DOC_LAYOUT };
+  get isDocumentMode(): boolean {
+    return this.docLayout.isDocumentMode;
+  }
+  set isDocumentMode(val: boolean) {
+    this.docLayout = { ...this.docLayout, isDocumentMode: val };
+  }
+  totalDocPages = 1;
+  editorWordCount = 0;
+  isBodyFullscreen = false;
+  isGeneratingPdf = false;
   showValidationPanel = false;
   validationChecks: GuardCheck[] = [];
   validationBlocks: GuardCheck[] = [];
@@ -253,20 +275,32 @@ export class SecurityComponent implements OnInit, OnChanges {
   }
 
   setEditorMode(mode: 'html' | 'md' | 'json' | 'code') {
+    if (mode === 'html' && this.editorMode === 'html') {
+      if (this.docLayout.isDocumentMode) {
+        this.docLayout = { ...this.docLayout, isDocumentMode: false };
+        this.isBodyFullscreen = false;
+        this.saveDraft();
+      }
+      return;
+    }
+    this.docLayout = { ...this.docLayout, isDocumentMode: false };
+    this.isBodyFullscreen = false;
     if (mode === this.editorMode) return;
     const prev = this.editorMode;
     if (prev === 'html') {
       if (!this.formatSource.trim()) {
-        const plain = (this.editorContent || '').replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|li|h[1-6])>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').trim();
+        const plain = (this.editorContent || '')
+          .replace(/<br\s*\/?>/gi, '\n')
+          .replace(/<\/(p|div|li|h[1-6])>/gi, '\n')
+          .replace(/<[^>]+>/g, '')
+          .replace(/&nbsp;/g, ' ')
+          .trim();
         this.formatSource = plain;
       }
     } else if (mode === 'html') {
       const html = this.mailFormat.flattenToHtml(prev as BodyFormat, this.formatSource);
       this.editorContent = html;
       this.editorInitialContent = html;
-      setTimeout(() => {
-        if (this.editorElement?.nativeElement) this.editorElement.nativeElement.innerHTML = html;
-      }, 40);
     }
     this.editorMode = mode;
     if (mode !== 'html' && !this.previewHtml()) {
@@ -289,7 +323,7 @@ export class SecurityComponent implements OnInit, OnChanges {
   }
 
   previewHtml(): string {
-    if (this.editorMode === 'html') return this.mailFormat.sanitizeLegacyHtml(this.editorContent);
+    if (this.editorMode === 'html') return this.mailFormat.sanitizeDocumentHtml(this.editorContent);
     try {
       return this.mailFormat.flattenToHtml(this.editorMode as BodyFormat, this.formatSource);
     } catch { return ''; }
@@ -299,15 +333,10 @@ export class SecurityComponent implements OnInit, OnChanges {
     return this.sanitizer.bypassSecurityTrustHtml(this.previewHtml());
   }
 
-  onComposePaste(event: ClipboardEvent) {
-    if (this.editorMode !== 'html') return;
-    const text = event.clipboardData?.getData('text/plain') || '';
-    if (!text || text.trim().length < 12) return;
+  onRawPasteDetected(text: string) {
+    if (this.editorMode !== 'html' || !text || text.trim().length < 12) return;
     const detected = this.mailFormat.detectClipboardFormat(text);
     if (detected === 'html' || detected === 'plain') return;
-    const editorEmpty = !(this.editorElement?.nativeElement?.innerText || '').trim();
-    if (!editorEmpty) return;
-    event.preventDefault();
     this.formatSource = text.trim();
     this.editorMode = detected as 'md' | 'json' | 'code';
     this.onFormatSourceInput();
@@ -348,7 +377,16 @@ export class SecurityComponent implements OnInit, OnChanges {
       return this.sanitizer.bypassSecurityTrustHtml(this.mailFormat.flattenToHtml(fmt, this.mailBodySource));
     }
     const body = rawBody || env?.body || this.parsedContent?.payload?.body_content || env?.body_source || '';
-    return this.sanitizer.bypassSecurityTrustHtml(this.mailFormat.sanitizeLegacyHtml(body));
+    return this.sanitizer.bypassSecurityTrustHtml(this.mailFormat.sanitizeDocumentHtml(body));
+  }
+
+  getMessageRawBody(): string {
+    const env = this.parsedContent?.message_envelope;
+    return env?.body || this.parsedContent?.payload?.body_content || env?.body_source || '';
+  }
+
+  getMessageDocLayout(): Partial<DocLayoutMeta> | null {
+    return this.parsedContent?.message_envelope?.doc_layout || null;
   }
 
   async loadAuditTimeline(guid?: string | null) {
@@ -748,6 +786,7 @@ export class SecurityComponent implements OnInit, OnChanges {
     public contactsService: ContactsService,
     private mailDraft: MailDraftService,
     private audioService: AudioService,
+    private docPdfExporter: DocPdfExporterService,
     private cdr: ChangeDetectorRef
   ) { }
 
@@ -908,15 +947,17 @@ export class SecurityComponent implements OnInit, OnChanges {
     return true;
   }
 
-  // --- Draft Logic ---
+  // --- Draft Logic (Resiliente en SQLite + localStorage sin QuotaExceededError) ---
   saveDraft() {
     const draft = {
       newMessage: this.newMessage,
       editorContent: this.editorContent,
       editorMode: this.editorMode,
-      formatSource: this.formatSource
+      formatSource: this.formatSource,
+      isDocumentMode: this.docLayout.isDocumentMode,
+      docLayout: this.docLayout,
     };
-    localStorage.setItem('sandra_security_draft', JSON.stringify(draft));
+    this.mailDraft.writeLocalSafe(draft);
     if (this.isComposing && (this.newMessage.sid || this.editorContent || this.formatSource)) {
       clearTimeout(this.draftSaveTimer);
       this.draftSaveTimer = setTimeout(() => {
@@ -927,11 +968,14 @@ export class SecurityComponent implements OnInit, OnChanges {
 
   private draftSaveTimer: any = null;
 
-  loadDraft() {
-    const draftStr = localStorage.getItem('sandra_security_draft');
-    if (draftStr) {
+  async loadDraft() {
+    let draft = this.mailDraft.loadLocal();
+    if (draft?.__sqliteDeferred) {
+      const sqliteDraft = await this.mailDraft.loadLatestFromSqlite(this.currentUserLogin, this.connectionHash);
+      if (sqliteDraft) draft = sqliteDraft;
+    }
+    if (draft && !draft.__sqliteDeferred) {
       try {
-        const draft = JSON.parse(draftStr);
         this.newMessage = draft.newMessage || {
           selectedRecipients: [],
           recipientInput: '',
@@ -943,6 +987,33 @@ export class SecurityComponent implements OnInit, OnChanges {
         this.editorInitialContent = this.editorContent;
         this.editorMode = (draft.editorMode === 'md' || draft.editorMode === 'json' || draft.editorMode === 'code') ? draft.editorMode : 'html';
         this.formatSource = draft.formatSource || '';
+
+        const isDoc = Boolean(draft.docLayout?.isDocumentMode ?? draft.isDocumentMode) && this.editorMode === 'html';
+        if (draft.docLayout) {
+          this.docLayout = {
+            ...DEFAULT_DOC_LAYOUT,
+            ...draft.docLayout,
+            isDocumentMode: isDoc,
+          };
+        } else {
+          // Retrocompatibilidad con borradores de versión previa
+          const legacyMargin = Number(draft.docCustomMarginPx) || 56;
+          this.docLayout = {
+            ...DEFAULT_DOC_LAYOUT,
+            isDocumentMode: isDoc,
+            pageSize: draft.docPageSize && draft.docPageSize !== 'fluid' ? draft.docPageSize : 'letter',
+            marginPreset: draft.docMargins || 'normal',
+            marginLeftPx: legacyMargin,
+            marginRightPx: legacyMargin,
+            showRuler: draft.showDocRuler !== undefined ? Boolean(draft.showDocRuler) : true,
+            headerEnabled: Boolean(draft.docHeaderEnabled),
+            headerText: draft.docHeaderText || DEFAULT_DOC_LAYOUT.headerText,
+            footerEnabled: Boolean(draft.docFooterEnabled),
+            footerText: draft.docFooterText || DEFAULT_DOC_LAYOUT.footerText,
+            watermarkText: draft.docWatermark || '',
+          };
+        }
+
         if (this.editorMode !== 'html' && this.formatSource && !this.editorContent) {
           this.syncSourceToCanonical();
         }
@@ -952,11 +1023,6 @@ export class SecurityComponent implements OnInit, OnChanges {
           this.activeTab = 'mailbox';
           this.selectedMessage = null;
           this.isComposing = true;
-          setTimeout(() => {
-            if (this.editorElement?.nativeElement) {
-              this.editorElement.nativeElement.innerHTML = this.editorContent;
-            }
-          }, 80);
         }
       } catch (e) {
         console.warn("Failed to load draft", e);
@@ -1246,6 +1312,11 @@ export class SecurityComponent implements OnInit, OnChanges {
     this.editorInitialContent = ''; // Clear initial content
     this.editorMode = 'html';
     this.formatSource = '';
+    this.docLayout = { ...DEFAULT_DOC_LAYOUT };
+    this.isBodyFullscreen = false;
+    this.editorCharCount = 0;
+    this.editorWordCount = 0;
+    this.totalDocPages = 1;
     this.validationChecks = [];
     this.validationBlocks = [];
     this.validationWarnings = [];
@@ -1257,6 +1328,7 @@ export class SecurityComponent implements OnInit, OnChanges {
 
   cancelCompose() {
     this.isComposing = false;
+    this.isBodyFullscreen = false;
   }
 
   replyMessage(msg: MailboxMessage) {
@@ -1792,12 +1864,15 @@ export class SecurityComponent implements OnInit, OnChanges {
   }
 
   async executeSendMessage() {
-    // Cuerpo canónico: HTML saneado + metadatos de formato para lectura multiformato
+    // Cuerpo canónico: si es Modo Documento, empaquetar envoltura de hojas (.sdc-doc-envelope) + sanitizar Zero-Trust
+    const preparedHtml = this.editorMode === 'html' && this.docLayout.isDocumentMode
+      ? wrapCanonicalDocumentHtml(this.editorContent || '', this.docLayout)
+      : (this.editorContent || '');
     const canonicalBody = this.editorMode === 'html'
-      ? this.mailFormat.sanitizeLegacyHtml(this.editorContent || '')
+      ? this.mailFormat.sanitizeDocumentHtml(preparedHtml)
       : this.mailFormat.flattenToHtml(this.editorMode as BodyFormat, this.formatSource || '');
     const bodyFormat = this.editorMode;
-    const bodySource = this.editorMode === 'html' ? this.editorContent || '' : (this.formatSource || '');
+    const bodySource = this.editorMode === 'html' ? preparedHtml : (this.formatSource || '');
     // Ya no llamamos a generateDocumentSummary aquí, pues se hace al adjuntar
     const processedAttachments = this.newMessage.attachments.map((att, index) => ({
       sequence: index + 1,
@@ -1931,6 +2006,7 @@ export class SecurityComponent implements OnInit, OnChanges {
         body: canonicalBody,
         body_format: bodyFormat,
         body_source: bodySource,
+        ...(this.editorMode === 'html' && this.docLayout.isDocumentMode ? { doc_layout: this.docLayout } : {}),
         attachments: processedAttachments,
         ...(this.exportedMailKeyInfo ? { encryption_key: this.exportedMailKeyInfo } : {})
       },
@@ -2142,54 +2218,117 @@ export class SecurityComponent implements OnInit, OnChanges {
     };
 
     const templateHtml = MAIL_TEMPLATES[type](data);
-
     if (templateHtml) {
       this.editorMode = 'html';
       this.formatSource = '';
+      this.docLayout = {
+        ...this.docLayout,
+        isDocumentMode: true,
+        pageSize: this.docLayout.pageSize === 'fluid' ? 'letter' : this.docLayout.pageSize,
+      };
       this.editorContent = templateHtml;
       this.editorInitialContent = templateHtml;
       this.saveDraft();
     }
   }
 
-  printCurrentTemplate() {
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) return;
-
-    printWindow.document.write(`
-      <html>
-        <head>
-          <title>Impresión de Documento Sandra</title>
-          <style>
-            body { margin: 0; padding: 0; background: #fff; }
-            @media print {
-              .no-print { display: none; }
-              body { padding: 0; }
-              .sandra-template { border: none !important; box-shadow: none !important; width: 100% !important; max-width: 100% !important; }
-            }
-          </style>
-        </head>
-        <body>
-          ${this.editorContent}
-          <script>
-            window.onload = () => {
-              window.print();
-              setTimeout(() => window.close(), 500);
-            };
-          </script>
-        </body>
-      </html>
-    `);
-    printWindow.document.close();
+  setDocumentMode(active: boolean) {
+    if (active && this.editorMode !== 'html') {
+      this.setEditorMode('html');
+    }
+    this.docLayout = {
+      ...this.docLayout,
+      isDocumentMode: active,
+      pageSize: active && this.docLayout.pageSize === 'fluid' ? 'letter' : this.docLayout.pageSize,
+    };
+    if (!active) {
+      this.isBodyFullscreen = false;
+    }
+    this.saveDraft();
   }
 
-  formatDoc(cmd: string, val?: string) {
-    document.execCommand(cmd, false, val);
-    // Sync after format to ensure content matches and draft is saved
-    const editorEle = document.querySelector('.rich-textarea') as HTMLElement;
-    if (editorEle) {
-      this.editorContent = editorEle.innerHTML;
-      this.saveDraft();
+  onDocLayoutChange(nextLayout: DocLayoutMeta) {
+    this.docLayout = { ...nextLayout };
+    if (!nextLayout.isDocumentMode && this.isBodyFullscreen) {
+      this.isBodyFullscreen = false;
+    }
+    this.saveDraft();
+  }
+
+  onDocStatsChange(stats: { charCount: number; wordCount: number; pageCount: number }) {
+    this.editorCharCount = stats.charCount;
+    this.editorWordCount = stats.wordCount;
+    this.totalDocPages = stats.pageCount;
+  }
+
+  toggleBodyFullscreen(explicit?: boolean) {
+    this.isBodyFullscreen = explicit !== undefined ? explicit : !this.isBodyFullscreen;
+  }
+
+  async printCurrentTemplate(options?: {
+    mode?: 'preview' | 'sse-attach';
+    html?: string;
+    layout?: Partial<DocLayoutMeta>;
+  }) {
+    if (this.isGeneratingPdf) return;
+    this.isGeneratingPdf = true;
+    try {
+      let sourceHtml = options?.html || '';
+      let layoutMeta: Partial<DocLayoutMeta> | null = options?.layout || null;
+      let docTitle = 'Documento_Sandra';
+
+      if (this.isComposing && !options?.html) {
+        sourceHtml = this.editorMode === 'html'
+          ? this.editorContent
+          : this.mailFormat.flattenToHtml(this.editorMode as BodyFormat, this.formatSource);
+        layoutMeta = this.docLayout;
+        docTitle = this.newMessage.sid?.trim() || 'Documento_Sandra';
+      } else if (!sourceHtml && this.selectedMessage) {
+        sourceHtml = this.getMessageRawBody() || this.selectedMessage.content || '';
+        layoutMeta = this.getMessageDocLayout();
+        docTitle = this.getMessageSubject(this.selectedMessage.content) || this.selectedMessage.sid || 'Mensaje_Recibido';
+      }
+
+      const pdfRes = await this.docPdfExporter.generatePdf(sourceHtml, layoutMeta, docTitle);
+
+      if (options?.mode === 'sse-attach') {
+        const pin = window.prompt('Defina el PIN de desbloqueo para el PDF Blindado (.SSE):', '1234');
+        if (!pin) return;
+        const savedPath = await this.docPdfExporter.saveAsProtectedSse(
+          pdfRes,
+          pin.trim(),
+          this.authorProfile?.nombre || this.currentAuthorName
+        );
+        if (savedPath) {
+          if (this.isComposing) {
+            await this.processFileUpload(savedPath);
+            this.snapService.show('PDF Blindado (.SSE) generado y adjuntado al correo', undefined, 'success');
+          } else {
+            this.snapService.show(`PDF Blindado (.SSE) guardado en ${savedPath}`, undefined, 'success');
+          }
+        }
+        return;
+      }
+
+      const blobUrl = URL.createObjectURL(pdfRes.blob);
+      const safeUrl = this.sanitizer.bypassSecurityTrustResourceUrl(blobUrl);
+      this.isBodyFullscreen = false;
+      if (this.isComposing) this.saveDraft();
+
+      this.appState.addTab({
+        id: `pdf-preview-${Date.now()}`,
+        name: pdfRes.fileName,
+        icon: 'fas fa-file-pdf',
+        type: 'pdf-viewer',
+        isProtected: false,
+        content: safeUrl,
+        mimeType: 'application/pdf',
+        showToolbar: true,
+      });
+    } catch (e) {
+      this.showTopRightToast('Error al generar PDF', String((e as any)?.message || e), 'error');
+    } finally {
+      this.isGeneratingPdf = false;
     }
   }
 
@@ -2389,7 +2528,7 @@ export class SecurityComponent implements OnInit, OnChanges {
 
   getSafeHtml(html: string) {
     if (!html) return '';
-    return this.sanitizer.bypassSecurityTrustHtml(html);
+    return this.sanitizer.bypassSecurityTrustHtml(this.mailFormat.sanitizeDocumentHtml(html));
   }
 
   toggleTrace() {

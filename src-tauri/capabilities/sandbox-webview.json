@@ -1,0 +1,20 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "sandbox-webview",
+  "description": "Capability mínima para webviews hijas aisladas (sandra-app:// y navegador embebido)",
+  "windows": [
+    "main",
+    "app-*"
+  ],
+  "webviews": [
+    "app-*",
+    "webview-*"
+  ],
+  "permissions": [
+    "core:default",
+    "core:webview:allow-webview-close",
+    "core:webview:allow-webview-hide",
+    "core:webview:allow-webview-show",
+    "core:window:allow-set-focus"
+  ]
+}

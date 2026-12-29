@@ -1,128 +1,356 @@
-<div class="canvas-monitor">
-    <div class="monitor-header">
-        <div class="header-top">
-            <h1 class="page-title">
-                <span class="brand-main">Sandra</span> <span class="brand-sub">Analytics</span>
-            </h1>
-            <div class="monitor-controls">
-
-                <!-- Controls for Tickets Tab -->
-                <ng-container *ngIf="activeTab === 'tickets'">
-                    <select class="app-select" [(ngModel)]="ticketStatusFilter">
-                        <option value="all">Todo</option>
-                        <option value="pendiente">Pendiente</option>
-                        <!-- <option value="en proceso">En Proceso</option> -->
-                        <option value="procesado">Procesado</option>
-                    </select>
-                    <button class="btn-action refresh" (click)="loadTickets()" title="Actualizar"><i
-                            class="fas fa-sync-alt" [class.fa-spin]="loadingTickets"></i></button>
-                </ng-container>
-
-                <!-- Controls for Logs Tab -->
-                <ng-container *ngIf="activeTab === 'logs'">
-                    <select class="app-select" [(ngModel)]="currentAppFilter" (change)="refreshLogs()">
-                        <option value="all">Todas las Apps</option>
-                        <option *ngFor="let app of apps" [value]="app">{{ app }}</option>
-                    </select>
-                    <input type="text" placeholder="Filtrar logs..." class="search-input" [(ngModel)]="filterText">
-                    <button class="btn-action refresh" (click)="refreshLogs()" title="Actualizar"><i
-                            class="fas fa-sync-alt" [class.fa-spin]="loading"></i></button>
-                    <button class="btn-action clear" (click)="requestClearLogs()" title="Limpiar Base de Datos"><i
-                            class="fas fa-trash-alt"></i></button>
-                </ng-container>
-
-
-
-
-
-                <button class="btn-action transfer" (click)="openTransferModal()" title="Transferir Reporte"><i
-                        class="fas fa-file-export"></i></button>
+<div class="canvas-monitor fade-in">
+    <!-- CABECERA PRINCIPAL: IDENTIDAD + MENÚ DE AUDITORÍA SANEADA -->
+    <div class="analytics-top-header">
+        <div class="header-brand">
+            <div class="brand-title-row">
+                <h1 class="page-title">
+                    <span class="brand-main">Sandra</span> <span class="brand-sub">Analytics</span>
+                </h1>
+                <span class="operator-pill" title="Operador autenticado en sesión JWT">
+                    <i class="fas fa-user-shield"></i> {{ currentUserLogin }}
+                </span>
+            </div>
+            <div class="os-badge">
+                <span class="os-icon-box">
+                    <i class="fas fa-shield-alt"></i>
+                </span>
+                <span>Telemetría Forense · Redacción Cero-Secretos Activa</span>
             </div>
         </div>
 
-        <!-- Tab Navigation Bar -->
-        <div class="header-bottom">
-            <nav class="monitor-tabs">
-                <button class="tab-btn" [class.active]="activeTab === 'tickets'" (click)="setTab('tickets')">
-                    <i class="fas fa-ticket-alt"></i> Tickets
-                    <span class="tab-badge" *ngIf="tickets.length > 0">{{ tickets.length }}</span>
+        <div class="analytics-header-actions">
+            <!-- Accesos directos de Auditoría Saneada + Menú completo -->
+            <div class="audit-quick-group">
+                <button type="button" class="btn-audit-quick" (click)="exportSanitizedAudit('json', $event)"
+                    [disabled]="isExportingAudit" title="Exportar reporte consolidado saneado en formato JSON">
+                    <i class="fas fa-file-code"></i>
+                    <span>Auditoría JSON</span>
                 </button>
-                <button class="tab-btn" [class.active]="activeTab === 'logs'" (click)="setTab('logs')">
-                    <i class="fas fa-terminal"></i> Monitor
+                <button type="button" class="btn-audit-quick" (click)="exportSanitizedAudit('text', $event)"
+                    [disabled]="isExportingAudit" title="Exportar reporte consolidado saneado en formato Texto (.txt)">
+                    <i class="fas fa-file-alt"></i>
+                    <span>Auditoría TXT</span>
                 </button>
 
+                <div class="audit-dropdown-wrap">
+                    <button type="button" class="btn-audit-menu-trigger" [class.open]="showAuditMenu"
+                        (click)="toggleAuditMenu($event)" title="Menú de Auditoría Saneada e Higiene Segura">
+                        <i class="fas fa-sliders-h"></i>
+                        <span>Menú Seguro</span>
+                        <i class="fas fa-chevron-down caret-icon"></i>
+                    </button>
 
-            </nav>
+                    <div class="audit-dropdown-menu fade-in-up" *ngIf="showAuditMenu" (click)="$event.stopPropagation()">
+                        <div class="dropdown-section-label">Reportes Saneados (Sin Secretos)</div>
+                        <button type="button" class="dropdown-item" (click)="exportSanitizedAudit('json', $event)"
+                            [disabled]="isExportingAudit">
+                            <i class="fas fa-file-code item-icon emerald"></i>
+                            <div class="item-body">
+                                <span class="item-title">Exportar Auditoría Saneada (JSON)</span>
+                                <span class="item-sub">Esquema estructurado sdc.sanitized_audit_export.v1</span>
+                            </div>
+                        </button>
+                        <button type="button" class="dropdown-item" (click)="exportSanitizedAudit('text', $event)"
+                            [disabled]="isExportingAudit">
+                            <i class="fas fa-file-alt item-icon slate"></i>
+                            <div class="item-body">
+                                <span class="item-title">Exportar Auditoría Saneada (Texto)</span>
+                                <span class="item-sub">Bitácora legible para soporte e inspección SRE</span>
+                            </div>
+                        </button>
+                        <button type="button" class="dropdown-item" (click)="openAuditPreview('json', $event)">
+                            <i class="fas fa-eye item-icon blue"></i>
+                            <div class="item-body">
+                                <span class="item-title">Vista Previa del Reporte Saneado</span>
+                                <span class="item-sub">Inspeccionar JSON / TXT antes de exportar</span>
+                            </div>
+                        </button>
+
+                        <div class="dropdown-divider"></div>
+                        <div class="dropdown-section-label">Controles de Higiene Segura</div>
+                        <button type="button" class="dropdown-item" (click)="lockMemoryVault()">
+                            <i class="fas fa-lock item-icon amber"></i>
+                            <div class="item-body">
+                                <span class="item-title">Bloquear Bóveda y Limpiar RAM</span>
+                                <span class="item-sub">Purga Master Key y sesión criptográfica en memoria</span>
+                            </div>
+                        </button>
+                        <button type="button" class="dropdown-item" (click)="purgeEphemeralSandbox()">
+                            <i class="fas fa-broom item-icon purple"></i>
+                            <div class="item-body">
+                                <span class="item-title">Purgar Datos Efímeros del Sandbox</span>
+                                <span class="item-sub">Limpia webviews aisladas sin afectar la consola</span>
+                            </div>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <button type="button" class="btn-audit-quick btn-core-db-quick" (click)="openDbModal()"
+                title="Inspeccionar, exportar o reiniciar Core DB">
+                <i class="fas fa-database"></i>
+                <span>Core DB</span>
+            </button>
+
+            <button type="button" class="btn-action refresh" (click)="refreshAll()"
+                title="Sincronizar todos los indicadores">
+                <i class="fas fa-sync-alt"
+                    [class.fa-spin]="loading || loadingTickets || loadingSandbox || loadingElements"></i>
+            </button>
         </div>
     </div>
 
+    <!-- FRANJA KPI DE ELEMENTOS SEGUROS -->
+    <div class="security-kpi-strip">
+        <div class="kpi-card" [class.active]="activeTab === 'tickets'" (click)="setTab('tickets')">
+            <div class="kpi-icon-box amber">
+                <i class="fas fa-id-card-clip"></i>
+            </div>
+            <div class="kpi-info">
+                <span class="kpi-label">Autorizaciones HSF</span>
+                <div class="kpi-value-row">
+                    <strong class="kpi-val">{{ tickets.length }}</strong>
+                    <span class="kpi-sub" [class.warn]="pendingTicketsCount > 0">
+                        {{ pendingTicketsCount }} pendientes
+                    </span>
+                </div>
+            </div>
+        </div>
 
-    <!-- 3. Tickets View (Full Table) -->
+        <div class="kpi-card" [class.active]="activeTab === 'logs'" (click)="setTab('logs')">
+            <div class="kpi-icon-box slate">
+                <i class="fas fa-terminal"></i>
+            </div>
+            <div class="kpi-info">
+                <span class="kpi-label">Monitor de Aplicaciones</span>
+                <div class="kpi-value-row">
+                    <strong class="kpi-val">{{ logs.length }}</strong>
+                    <span class="kpi-sub" [class.danger]="errorWarnLogsCount > 0">
+                        {{ errorWarnLogsCount }} alertas/errores
+                    </span>
+                </div>
+            </div>
+        </div>
+
+        <div class="kpi-card" [class.active]="activeTab === 'sandbox'" (click)="setTab('sandbox')">
+            <div class="kpi-icon-box purple">
+                <i class="fas fa-user-shield"></i>
+            </div>
+            <div class="kpi-info">
+                <span class="kpi-label">Bitácora Sandbox</span>
+                <div class="kpi-value-row">
+                    <strong class="kpi-val">{{ sandboxEvents.length }}</strong>
+                    <span class="kpi-sub" [class.danger]="blockedSandboxCount > 0">
+                        {{ blockedSandboxCount }} bloqueados
+                    </span>
+                </div>
+            </div>
+        </div>
+
+        <div class="kpi-card" [class.active]="activeTab === 'elements'" (click)="setTab('elements')">
+            <div class="kpi-icon-box emerald">
+                <i class="fas fa-certificate"></i>
+            </div>
+            <div class="kpi-info">
+                <span class="kpi-label">Elementos Seguros & TLS</span>
+                <div class="kpi-value-row">
+                    <strong class="kpi-val kpi-val-sm">{{ isStrictPublicTls ? 'TLS 1.2+ Estricto' : 'TLS LAN' }}</strong>
+                    <span class="kpi-sub ok">
+                        {{ installedAppPolicies.length }} apps · {{ corporateCaCount }} CA
+                    </span>
+                </div>
+            </div>
+        </div>
+
+        <div class="kpi-card" [class.active]="showDbModal" (click)="openDbModal()" title="Abrir inspector de Core DB">
+            <div class="kpi-icon-box sky">
+                <i class="fas fa-database"></i>
+            </div>
+            <div class="kpi-info">
+                <span class="kpi-label">Core DB</span>
+                <div class="kpi-value-row">
+                    <strong class="kpi-val">{{ dbStats?.table_count ?? dbStats?.tables?.length ?? 0 }}</strong>
+                    <span class="kpi-sub ok">
+                        {{ formatDbBytes(dbStats?.size_bytes) }}
+                    </span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- BARRA UNIFICADA DE PESTAÑAS + FILTROS CONTEXTUALES -->
+    <div class="analytics-toolbar">
+        <nav class="monitor-tabs">
+            <button type="button" class="tab-btn" [class.active]="activeTab === 'tickets'" (click)="setTab('tickets')">
+                <i class="fas fa-ticket-alt"></i> Autorizaciones HSF
+                <span class="tab-badge" [class.warn]="pendingTicketsCount > 0" *ngIf="tickets.length > 0">
+                    {{ pendingTicketsCount > 0 ? pendingTicketsCount : tickets.length }}
+                </span>
+            </button>
+            <button type="button" class="tab-btn" [class.active]="activeTab === 'logs'" (click)="setTab('logs')">
+                <i class="fas fa-terminal"></i> Monitor de Apps
+                <span class="tab-badge" *ngIf="logs.length > 0">{{ logs.length }}</span>
+            </button>
+            <button type="button" class="tab-btn" [class.active]="activeTab === 'sandbox'" (click)="setTab('sandbox')">
+                <i class="fas fa-shield-virus"></i> Bitácora Sandbox
+                <span class="tab-badge" [class.danger]="blockedSandboxCount > 0" *ngIf="sandboxEvents.length > 0">
+                    {{ sandboxEvents.length }}
+                </span>
+            </button>
+            <button type="button" class="tab-btn" [class.active]="activeTab === 'elements'" (click)="setTab('elements')">
+                <i class="fas fa-lock"></i> Elementos Seguros
+            </button>
+        </nav>
+
+        <!-- Controles Contextuales según Pestaña Activa -->
+        <div class="monitor-controls">
+            <!-- Filtros: Tickets -->
+            <ng-container *ngIf="activeTab === 'tickets'">
+                <select class="app-select" [(ngModel)]="ticketStatusFilter">
+                    <option value="all">Todos los estados</option>
+                    <option value="pendiente">Pendientes</option>
+                    <option value="en proceso">En Proceso</option>
+                    <option value="procesado">Procesados</option>
+                </select>
+                <input type="text" placeholder="Buscar #Auth ID..." class="search-input" [(ngModel)]="ticketSearchText">
+                <button type="button" class="btn-action refresh" (click)="loadTickets()" title="Actualizar tickets">
+                    <i class="fas fa-sync-alt" [class.fa-spin]="loadingTickets"></i>
+                </button>
+            </ng-container>
+
+            <!-- Filtros: Monitor de Apps -->
+            <ng-container *ngIf="activeTab === 'logs'">
+                <select class="app-select" [(ngModel)]="currentAppFilter" (change)="refreshLogs()">
+                    <option value="all">Todas las Apps</option>
+                    <option *ngFor="let app of apps" [value]="app">{{ app }}</option>
+                </select>
+                <select class="app-select" [(ngModel)]="logTypeFilter">
+                    <option value="all">Todo tipo</option>
+                    <option value="LOG">LOG / INFO</option>
+                    <option value="FETCH">FETCH / Red</option>
+                    <option value="WARN">WARN</option>
+                    <option value="ERROR">ERROR</option>
+                </select>
+                <input type="text" placeholder="Filtrar trazas..." class="search-input" [(ngModel)]="filterText">
+                <button type="button" class="btn-action refresh" (click)="refreshLogs()" title="Actualizar registros">
+                    <i class="fas fa-sync-alt" [class.fa-spin]="loading"></i>
+                </button>
+                <button type="button" class="btn-action clear" (click)="requestClearLogs()" title="Limpiar registros">
+                    <i class="fas fa-trash-alt"></i>
+                </button>
+            </ng-container>
+
+            <!-- Filtros: Bitácora Sandbox -->
+            <ng-container *ngIf="activeTab === 'sandbox'">
+                <select class="app-select" [(ngModel)]="sandboxCategoryFilter">
+                    <option value="all">Todas las categorías</option>
+                    <option value="sandbox">Sandbox / Webview</option>
+                    <option value="proxy">Proxy / Inyección JWT</option>
+                    <option value="tls">TLS / Certificados</option>
+                    <option value="vault">Bóveda / Llavero</option>
+                    <option value="menu">Menú Nativo</option>
+                </select>
+                <select class="app-select" [(ngModel)]="sandboxDecisionFilter">
+                    <option value="all">Toda decisión</option>
+                    <option value="allowed">Permitidos</option>
+                    <option value="blocked">Bloqueados</option>
+                </select>
+                <input type="text" placeholder="Filtrar recurso o acción..." class="search-input"
+                    [(ngModel)]="sandboxSearchText">
+                <button type="button" class="btn-action refresh" (click)="loadSandboxEvents()"
+                    title="Actualizar bitácora del sandbox">
+                    <i class="fas fa-sync-alt" [class.fa-spin]="loadingSandbox"></i>
+                </button>
+            </ng-container>
+
+            <!-- Controles: Elementos Seguros -->
+            <ng-container *ngIf="activeTab === 'elements'">
+                <button type="button" class="btn-audit-quick subtle" (click)="openAuditPreview('json', $event)">
+                    <i class="fas fa-eye"></i> Vista Previa Saneada
+                </button>
+                <button type="button" class="btn-action transfer" (click)="openTransferModal()"
+                    title="Exportar reporte consolidado">
+                    <i class="fas fa-file-export"></i>
+                </button>
+            </ng-container>
+        </div>
+    </div>
+
+    <!-- ========================================================= -->
+    <!-- VISTA 1: AUTORIZACIONES HSF (TICKETS SEGUROS)             -->
+    <!-- ========================================================= -->
     <div class="monitor-table-container scroll-stage" *ngIf="activeTab === 'tickets'">
         <div class="table-scroll">
             <table class="monitor-table tickets-table">
                 <thead>
                     <tr>
-                        <th width="120">Auth ID</th>
-                        <th width="150">Fecha Creación</th>
-                        <th width="120">Tiempo</th>
-                        <th width="150">Estado</th>
-                        <th>Tipo de Dato</th>
-                        <th width="100">Acciones</th>
+                        <th width="140">Auth ID</th>
+                        <th width="155">Fecha Creación</th>
+                        <th width="110">Tiempo Activo</th>
+                        <th width="135">Estado</th>
+                        <th>Sobre Criptográfico</th>
+                        <th width="110">Acciones</th>
                     </tr>
                 </thead>
                 <tbody>
                     <tr *ngFor="let ticket of filteredTickets" class="log-row" (dblclick)="viewTicketDetails(ticket)">
                         <td class="id-cell">#{{ ticket.auth_id }}</td>
                         <td class="time-cell">{{ ticket.created_at | date:'dd/MM/yy HH:mm' }}</td>
-                        <td class="time-cell">{{ ticket.status.toLowerCase() !== 'procesado' ?
-                            getTimeElapsed(ticket.created_at) : '--:--' }}</td>
+                        <td class="time-cell">
+                            {{ (ticket.status || '').toLowerCase() !== 'procesado' ? getTimeElapsed(ticket.created_at) : '--:--' }}
+                        </td>
                         <td>
-                            <span class="badge" [ngClass]="ticket.status.toLowerCase()">{{ ticket.status }}</span>
+                            <span class="badge" [ngClass]="(ticket.status || '').toLowerCase()">{{ ticket.status }}</span>
                         </td>
                         <td class="msg-cell payload-preview">
-                            <span class="json-tag"><i class="fas fa-code"></i> JSON Payload</span>
+                            <span class="json-tag">
+                                <i class="fas"
+                                    [ngClass]="(ticket.status || '').toLowerCase() === 'procesado' ? 'fa-unlock-alt' : 'fa-lock'"></i>
+                                {{ (ticket.status || '').toLowerCase() === 'procesado' ? 'HSF Verificado' : 'Payload Cifrado HSF' }}
+                            </span>
                         </td>
                         <td class="actions-cell">
                             <div class="ticket-table-actions">
-                                <button class="btn-table-action view" (click)="viewTicketDetails(ticket)"
-                                    title="Ver Detalles">
+                                <button type="button" class="btn-table-action view" (click)="viewTicketDetails(ticket)"
+                                    title="Inspeccionar ticket">
                                     <i class="fas fa-eye"></i>
                                 </button>
-                                <button class="btn-table-action delete" (click)="requestDeleteTicket(ticket)"
-                                    title="Eliminar">
+                                <button type="button" class="btn-table-action delete"
+                                    (click)="requestDeleteTicket(ticket)" title="Revocar y eliminar">
                                     <i class="fas fa-trash-alt"></i>
                                 </button>
                             </div>
                         </td>
                     </tr>
 
-                    <!-- Vacío / Cargando -->
-                    <tr *ngIf="!loadingTickets && tickets.length === 0">
+                    <tr *ngIf="!loadingTickets && filteredTickets.length === 0">
                         <td colspan="6" class="empty-cell">
                             <div class="inline-empty">
-                                <i class="fas fa-ticket-alt"></i> No se encontraron tickets de autorización.
+                                <i class="fas fa-ticket-alt"></i> No hay tickets de autorización para el filtro actual.
                             </div>
                         </td>
                     </tr>
                     <tr *ngIf="loadingTickets">
-                        <td colspan="6" class="empty-cell">Cargando tickets...</td>
+                        <td colspan="6" class="empty-cell">Cargando autorizaciones seguras...</td>
                     </tr>
                 </tbody>
             </table>
         </div>
     </div>
 
-    <!-- 1. Logs View -->
+    <!-- ========================================================= -->
+    <!-- VISTA 2: MONITOR DE APLICACIONES Y RED SANEADA            -->
+    <!-- ========================================================= -->
     <div class="monitor-table-container scroll-stage" *ngIf="activeTab === 'logs'">
         <div class="table-scroll">
             <table class="monitor-table">
                 <thead>
                     <tr>
-                        <th width="150">Fecha</th>
-                        <th width="100">Origen</th>
-                        <th width="80">Tipo</th>
-                        <th>Mensaje</th>
+                        <th width="155">Fecha / Hora</th>
+                        <th width="150">Origen</th>
+                        <th width="95">Severidad</th>
+                        <th>Mensaje / Endpoint Saneado</th>
+                        <th width="70">Detalle</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -130,44 +358,403 @@
                         <td class="time-cell">{{ log.timestamp | date:'dd/MM/yy HH:mm:ss' }}</td>
                         <td class="app-cell">{{ log.app_id }}</td>
                         <td>
-                            <span class="badge" [ngClass]="log.log_type.toLowerCase()">{{ log.log_type }}</span>
+                            <span class="badge" [ngClass]="(log.log_type || 'log').toLowerCase()">{{ log.log_type }}</span>
                         </td>
                         <td class="msg-cell">{{ log.message }}</td>
+                        <td class="actions-cell">
+                            <button type="button" class="btn-table-action view" (click)="viewLogDetails(log)"
+                                title="Ver traza saneada">
+                                <i class="fas fa-eye"></i>
+                            </button>
+                        </td>
                     </tr>
                     <tr *ngIf="!loading && filteredLogs.length === 0">
-                        <td colspan="4" class="empty-cell">No se encontraron registros.</td>
+                        <td colspan="5" class="empty-cell">
+                            <div class="inline-empty">
+                                <i class="fas fa-check-circle"></i> Sin eventos registrados para el criterio seleccionado.
+                            </div>
+                        </td>
                     </tr>
                     <tr *ngIf="loading">
-                        <td colspan="4" class="empty-cell">Cargando registros...</td>
+                        <td colspan="5" class="empty-cell">Cargando trazas del monitor...</td>
                     </tr>
                 </tbody>
             </table>
         </div>
     </div>
 
+    <!-- ========================================================= -->
+    <!-- VISTA 3: BITÁCORA DEL SANDBOX Y POLÍTICAS ZERO-SECRET     -->
+    <!-- ========================================================= -->
+    <div class="monitor-table-container scroll-stage" *ngIf="activeTab === 'sandbox'">
+        <div class="table-scroll">
+            <table class="monitor-table">
+                <thead>
+                    <tr>
+                        <th width="160">Fecha / Hora UTC</th>
+                        <th width="120">Categoría</th>
+                        <th width="180">Acción</th>
+                        <th width="115">Decisión</th>
+                        <th>Recurso / Destino (Saneado)</th>
+                        <th width="70">Detalle</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr *ngFor="let ev of filteredSandboxEvents" class="log-row"
+                        (dblclick)="viewSandboxEventDetails(ev)">
+                        <td class="time-cell">{{ ev.created_at | date:'dd/MM/yy HH:mm:ss' }}</td>
+                        <td><span class="cat-pill">{{ ev.category }}</span></td>
+                        <td class="app-cell">{{ ev.action }}</td>
+                        <td>
+                            <span class="badge"
+                                [ngClass]="(ev.decision === 'blocked' || ev.decision === 'denied' || ev.decision === 'error') ? 'error' : 'procesado'">
+                                {{ ev.decision }}
+                            </span>
+                        </td>
+                        <td class="msg-cell">{{ ev.target }}</td>
+                        <td class="actions-cell">
+                            <button type="button" class="btn-table-action view" (click)="viewSandboxEventDetails(ev)"
+                                title="Inspeccionar evento Sandbox">
+                                <i class="fas fa-eye"></i>
+                            </button>
+                        </td>
+                    </tr>
+                    <tr *ngIf="!loadingSandbox && filteredSandboxEvents.length === 0">
+                        <td colspan="6" class="empty-cell">
+                            <div class="inline-empty">
+                                <i class="fas fa-shield-alt"></i> Sin incidencias en la bitácora del Sandbox.
+                            </div>
+                        </td>
+                    </tr>
+                    <tr *ngIf="loadingSandbox">
+                        <td colspan="6" class="empty-cell">Cargando bitácora del Sandbox...</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
 
+    <!-- ========================================================= -->
+    <!-- VISTA 4: ELEMENTOS SEGUROS ORGANIZADOS                    -->
+    <!-- ========================================================= -->
+    <div class="elements-stage scroll-stage" *ngIf="activeTab === 'elements'">
+        <div class="elements-grid">
+            <!-- TARJETA 1: POSTURA TLS Y CANALES -->
+            <section class="secure-card">
+                <div class="secure-card-header">
+                    <div class="secure-card-title">
+                        <span class="sc-icon emerald"><i class="fas fa-globe"></i></span>
+                        <div>
+                            <h3>Canales TLS y Certificados CA</h3>
+                            <p>Verificación estricta en dominios externos + soporte CA corporativa / mkcert</p>
+                        </div>
+                    </div>
+                    <span class="posture-chip" [class.ok]="isStrictPublicTls">
+                        {{ isStrictPublicTls ? 'Verificado TLS 1.2+' : 'LAN Local' }}
+                    </span>
+                </div>
 
+                <div class="tls-list">
+                    <div class="tls-row" *ngFor="let ch of tlsChannels">
+                        <div class="tls-row-main">
+                            <span class="tls-tag" [class.strict]="ch.strict_verification"
+                                [class.lan]="ch.lan_self_signed_fallback">
+                                {{ ch.strict_verification ? 'ESTRICTO' : 'LAN AUDITADO' }}
+                            </span>
+                            <code>{{ ch.url }}</code>
+                        </div>
+                        <span class="tls-row-label">{{ ch.mode_label }}</span>
+                    </div>
+                </div>
+
+                <div class="tls-probe-box">
+                    <input type="text" [(ngModel)]="tlsProbeUrl" placeholder="https://servicio.institucional.gob.ve"
+                        class="probe-input">
+                    <button type="button" class="btn-audit-quick" (click)="probeTlsChannel()">
+                        <i class="fas fa-search"></i> Evaluar Canal
+                    </button>
+                </div>
+
+                <div class="tls-probe-banner" *ngIf="tlsProbeResult">
+                    <i class="fas"
+                        [ngClass]="tlsProbeResult.strict_verification ? 'fa-check-circle' : 'fa-network-wired'"></i>
+                    <div>
+                        <strong>{{ tlsProbeResult.host || tlsProbeResult.url }}</strong> — {{ tlsProbeResult.mode_label }}
+                    </div>
+                </div>
+            </section>
+
+            <!-- TARJETA 2: HIGIENE CRIPTOGRÁFICA, BÓVEDA Y HUELLA FORENSE -->
+            <section class="secure-card">
+                <div class="secure-card-header">
+                    <div class="secure-card-title">
+                        <span class="sc-icon amber"><i class="fas fa-fingerprint"></i></span>
+                        <div>
+                            <h3>Bóveda Local, Memoria RAM y Huella Forense</h3>
+                            <p>AES-256-GCM + Argon2id interno (sin llavero del SO) · Trazabilidad de compilación</p>
+                        </div>
+                    </div>
+                    <button type="button" class="btn-link-subtle" (click)="navigateToSection('keys')">
+                        <i class="fas fa-key"></i> Ir a Bóveda
+                    </button>
+                </div>
+
+                <div class="forensic-kv-grid" *ngIf="buildInfo">
+                    <div class="f-kv">
+                        <span class="f-k">Versión / Perfil</span>
+                        <code>v{{ buildInfo.version }} ({{ buildInfo.build_profile }})</code>
+                    </div>
+                    <div class="f-kv">
+                        <span class="f-k">Git Commit</span>
+                        <code>{{ buildInfo.git_hash }}</code>
+                    </div>
+                    <div class="f-kv">
+                        <span class="f-k">Arquitectura Target</span>
+                        <code>{{ buildInfo.target_triple }}</code>
+                    </div>
+                    <div class="f-kv">
+                        <span class="f-k">Motor Tauri / Rust</span>
+                        <code>Tauri {{ buildInfo.tauri_version }} · {{ buildInfo.rustc_version }}</code>
+                    </div>
+                    <div class="f-kv full" *ngIf="buildInfo.fingerprint_sha256">
+                        <span class="f-k">SHA-256 Build Fingerprint</span>
+                        <div class="sha-copy-row">
+                            <code>{{ buildInfo.fingerprint_sha256 }}</code>
+                            <button type="button" class="btn-mini-copy"
+                                (click)="copyText(buildInfo.fingerprint_sha256, 'Huella SHA-256 copiada')"
+                                title="Copiar huella SHA-256">
+                                <i class="far fa-copy"></i>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="secure-ops-row">
+                    <button type="button" class="btn-secure-op" (click)="lockMemoryVault()">
+                        <i class="fas fa-lock"></i> Bloquear Bóveda RAM
+                    </button>
+                    <button type="button" class="btn-secure-op" (click)="purgeEphemeralSandbox()">
+                        <i class="fas fa-broom"></i> Purgar Sandbox Efímero
+                    </button>
+                    <button type="button" class="btn-secure-op primary" (click)="exportSanitizedAudit('json', $event)">
+                        <i class="fas fa-file-code"></i> Exportar JSON
+                    </button>
+                    <button type="button" class="btn-secure-op primary" (click)="exportSanitizedAudit('text', $event)">
+                        <i class="fas fa-file-alt"></i> Exportar TXT
+                    </button>
+                </div>
+            </section>
+
+            <!-- TARJETA 3 (ANCHO COMPLETO): MATRIZ DE AISLAMIENTO POR APLICACIÓN -->
+            <section class="secure-card full-span">
+                <div class="secure-card-header">
+                    <div class="secure-card-title">
+                        <span class="sc-icon purple"><i class="fas fa-cubes"></i></span>
+                        <div>
+                            <h3>Matriz de Políticas Sandbox por Aplicación ({{ installedAppPolicies.length }})</h3>
+                            <p>Aislamiento de almacenamiento por app, control de popups/descargas e inyección JWT con lista blanca</p>
+                        </div>
+                    </div>
+                    <button type="button" class="btn-link-subtle" (click)="navigateToSection('apps')">
+                        <i class="fas fa-sliders-h"></i> Configurar Apps
+                    </button>
+                </div>
+
+                <div class="policy-matrix-wrap">
+                    <table class="monitor-table compact-matrix">
+                        <thead>
+                            <tr>
+                                <th>Aplicación</th>
+                                <th>Modo Transporte</th>
+                                <th>Política Sandbox</th>
+                                <th>Descargas</th>
+                                <th>Popups</th>
+                                <th>Almacenamiento</th>
+                                <th>Whitelist Dominios</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr *ngFor="let app of installedAppPolicies">
+                                <td>
+                                    <div class="matrix-app-name">
+                                        <i [class]="app.icon || 'fas fa-cube'"></i>
+                                        <div>
+                                            <strong>{{ app.name }}</strong>
+                                            <small>{{ app.app_id }}</small>
+                                        </div>
+                                    </div>
+                                </td>
+                                <td>
+                                    <span class="cat-pill" *ngIf="app.is_bypass">Bypass</span>
+                                    <span class="cat-pill" *ngIf="!app.is_bypass && app.is_csrf_sync">CSRF Sync</span>
+                                    <span class="cat-pill" *ngIf="!app.is_bypass && !app.is_csrf_sync && app.is_limitless">Limitless</span>
+                                    <span class="cat-pill" *ngIf="!app.is_bypass && !app.is_csrf_sync && !app.is_limitless && app.is_external_browser">Webview Nativa</span>
+                                    <span class="cat-pill" *ngIf="!app.is_bypass && !app.is_csrf_sync && !app.is_limitless && !app.is_external_browser && app.is_proxy_required">Proxy Seguro</span>
+                                    <span class="cat-pill" *ngIf="!app.is_bypass && !app.is_csrf_sync && !app.is_limitless && !app.is_external_browser && !app.is_proxy_required">sandra-app://</span>
+                                </td>
+                                <td>
+                                    <span class="policy-pill" [ngClass]="app.sandbox_mode || 'standard'">
+                                        {{ (app.sandbox_mode || 'standard') | uppercase }}
+                                    </span>
+                                </td>
+                                <td>
+                                    <span class="bool-dot" [class.on]="app.allow_downloads !== false">
+                                        {{ app.allow_downloads !== false ? 'Permitidas' : 'Bloqueadas' }}
+                                    </span>
+                                </td>
+                                <td>
+                                    <span class="bool-dot" [class.on]="!!app.allow_popups">
+                                        {{ app.allow_popups ? 'Permitidos' : 'Bloqueados' }}
+                                    </span>
+                                </td>
+                                <td>
+                                    <span class="cat-pill" [class.ephemeral-pill]="app.ephemeral">
+                                        {{ app.ephemeral ? 'Efímero (Auto-Purga)' : 'Aislado Persistente' }}
+                                    </span>
+                                </td>
+                                <td class="msg-cell">
+                                    <div *ngIf="app.private_ip || app.private_ssl_pin_sha256" style="margin-bottom: 3px;">
+                                        <span class="policy-pill" title="Dominio privado y SSL autorizado en SandraDC">
+                                            SSL: {{ app.private_domain || 'Local' }}{{ app.private_ip ? (' → ' + app.private_ip) : '' }}
+                                        </span>
+                                    </div>
+                                    <code>{{ app.navigation_whitelist || 'Automático (Catálogo + LAN)' }}</code>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        </div>
+    </div>
 </div>
 
-<!-- Modal Detalle Ticket (Autorización) -->
-<div class="modal-overlay" *ngIf="selectedTicket">
-    <div class="modal-card log-detail-modal fade-in-up">
-        <button class="btn-close-modal-x" (click)="closeTicketModal()">
+<!-- ========================================================= -->
+<!-- MODAL: VISTA PREVIA DE AUDITORÍA SANEADA (JSON / TEXTO)   -->
+<!-- ========================================================= -->
+<div class="modal-overlay" *ngIf="auditPreviewOpen" (click)="closeAuditPreview()">
+    <div class="modal-card log-detail-modal wide-audit-modal fade-in-up" (click)="$event.stopPropagation()">
+        <button type="button" class="btn-close-modal-x" (click)="closeAuditPreview()">
             <i class="fas fa-times"></i>
         </button>
 
-        <h3 class="modal-title centered"><i class="fas fa-id-card-clip"></i> Detalle de Autorización</h3>
+        <div class="audit-preview-header">
+            <div>
+                <h3 class="modal-title" style="margin: 0;">
+                    <i class="fas fa-shield-alt" style="color: #16a34a;"></i> Reporte de Auditoría Saneada
+                </h3>
+                <p class="audit-preview-sub">Tokens JWT, Authorization, API-Keys, cookies y contraseñas redactados automáticamente.</p>
+            </div>
+            <div class="format-switch-pills">
+                <button type="button" [class.active]="auditPreviewFormat === 'json'"
+                    (click)="switchAuditPreviewFormat('json')">
+                    <i class="fas fa-file-code"></i> JSON
+                </button>
+                <button type="button" [class.active]="auditPreviewFormat === 'text'"
+                    (click)="switchAuditPreviewFormat('text')">
+                    <i class="fas fa-file-alt"></i> TEXTO
+                </button>
+            </div>
+        </div>
+
+        <div class="modal-body-scrollable">
+            <div class="code-block json-block audit-preview-code" *ngIf="!auditPreviewLoading">
+                <pre>{{ auditPreviewContent }}</pre>
+            </div>
+            <div class="empty-cell" *ngIf="auditPreviewLoading">
+                <i class="fas fa-circle-notch fa-spin"></i> Generando reporte saneado...
+            </div>
+        </div>
+
+        <div class="audit-preview-footer">
+            <button type="button" class="btn-audit-quick subtle"
+                (click)="copyText(auditPreviewContent, 'Reporte saneado copiado')">
+                <i class="far fa-copy"></i> Copiar Contenido
+            </button>
+            <div class="footer-right-btns">
+                <button type="button" class="btn-audit-quick" (click)="closeAuditPreview()">Cerrar</button>
+                <button type="button" class="btn-secure-op primary"
+                    (click)="exportSanitizedAudit(auditPreviewFormat, $event)">
+                    <i class="fas fa-download"></i> Guardar {{ auditPreviewFormat === 'json' ? '.JSON' : '.TXT' }}
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- ========================================================= -->
+<!-- MODAL: DETALLE DE EVENTO DEL SANDBOX                      -->
+<!-- ========================================================= -->
+<div class="modal-overlay" *ngIf="selectedSandboxEvent" (click)="closeSandboxEventModal()">
+    <div class="modal-card log-detail-modal fade-in-up" (click)="$event.stopPropagation()">
+        <button type="button" class="btn-close-modal-x" (click)="closeSandboxEventModal()">
+            <i class="fas fa-times"></i>
+        </button>
+
+        <h3 class="modal-title centered"><i class="fas fa-user-shield"></i> Detalle de Evento Sandbox</h3>
+
+        <div class="modal-body-scrollable">
+            <div class="log-detail-header">
+                <div class="detail-item">
+                    <span class="label">Categoría</span>
+                    <span class="cat-pill">{{ selectedSandboxEvent.category }}</span>
+                </div>
+                <div class="detail-item">
+                    <span class="label">Acción</span>
+                    <span class="value">{{ selectedSandboxEvent.action }}</span>
+                </div>
+                <div class="detail-item">
+                    <span class="label">Decisión</span>
+                    <span class="badge"
+                        [ngClass]="(selectedSandboxEvent.decision === 'blocked' || selectedSandboxEvent.decision === 'denied') ? 'error' : 'procesado'">
+                        {{ selectedSandboxEvent.decision }}
+                    </span>
+                </div>
+                <div class="detail-item">
+                    <span class="label">Fecha UTC</span>
+                    <span class="value">{{ selectedSandboxEvent.created_at | date:'dd/MM/yyyy HH:mm:ss' }}</span>
+                </div>
+            </div>
+
+            <div class="detail-section">
+                <label>Recurso / Destino (Saneado)</label>
+                <div class="code-block message">{{ selectedSandboxEvent.target }}</div>
+            </div>
+
+            <div class="detail-section" *ngIf="selectedSandboxEvent.details">
+                <label>Metadatos Forenses</label>
+                <div class="code-block json-block">
+                    <pre>{{ formatJson(selectedSandboxEvent.details) }}</pre>
+                </div>
+            </div>
+
+            <div class="modal-actions single">
+                <button type="button" class="btn-modal-cancel" (click)="closeSandboxEventModal()">Cerrar</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- ========================================================= -->
+<!-- MODAL: DETALLE TICKET DE AUTORIZACIÓN HSF                 -->
+<!-- ========================================================= -->
+<div class="modal-overlay" *ngIf="selectedTicket" (click)="closeTicketModal()">
+    <div class="modal-card log-detail-modal fade-in-up" (click)="$event.stopPropagation()">
+        <button type="button" class="btn-close-modal-x" (click)="closeTicketModal()">
+            <i class="fas fa-times"></i>
+        </button>
+
+        <h3 class="modal-title centered"><i class="fas fa-id-card-clip"></i> Detalle de Autorización HSF</h3>
 
         <div class="modal-body-scrollable">
             <div class="log-detail-header">
                 <div class="detail-item">
                     <span class="label">Auth ID</span>
-                    <span class="value">{{ selectedTicket.auth_id }}</span>
+                    <span class="value">#{{ selectedTicket.auth_id }}</span>
                 </div>
                 <div class="detail-item">
                     <span class="label">Estado</span>
-                    <span class="badge" [ngClass]="selectedTicket.status.toLowerCase()">{{ selectedTicket.status
-                        }}</span>
+                    <span class="badge" [ngClass]="(selectedTicket.status || '').toLowerCase()">{{ selectedTicket.status }}</span>
                 </div>
                 <div class="detail-item">
                     <span class="label">Solicitud</span>
@@ -176,21 +763,25 @@
             </div>
 
             <div class="detail-section">
-                <label>{{ selectedTicket.status.toLowerCase() === 'procesado' ? 'Contenido Desencriptado (Decrypted)' :
-                    'Estructura de Contenido (Original)' }}</label>
+                <label>
+                    {{ (selectedTicket.status || '').toLowerCase() === 'procesado'
+                        ? 'Contenido Desencriptado (Decrypted)'
+                        : 'Estructura de Contenido (Original)' }}
+                </label>
                 <div class="code-block json-block">
                     <pre>{{ getTruncatedContent(formatJson(selectedTicket.content), 35) }}</pre>
                     <div class="code-fade-overlay" *ngIf="hasMoreLines(formatJson(selectedTicket.content), 35)"></div>
                 </div>
                 <div class="code-hidden-indicator" *ngIf="hasMoreLines(formatJson(selectedTicket.content), 35)">
                     <i class="fas"
-                        [ngClass]="selectedTicket.status.toLowerCase() === 'procesado' ? 'fa-shield-alt' : 'fa-eye-slash'"></i>
-                    {{ selectedTicket.status.toLowerCase() === 'procesado' ? 'Información sensible
-                    desencriptada/truncada' : 'Parte del contenido oculto por seguridad' }}
+                        [ngClass]="(selectedTicket.status || '').toLowerCase() === 'procesado' ? 'fa-shield-alt' : 'fa-eye-slash'"></i>
+                    {{ (selectedTicket.status || '').toLowerCase() === 'procesado'
+                        ? 'Información sensible desencriptada/truncada'
+                        : 'Parte del contenido oculto por seguridad' }}
                 </div>
             </div>
 
-            <div class="detail-section" *ngIf="selectedTicket.status.toLowerCase() !== 'procesado'">
+            <div class="detail-section" *ngIf="(selectedTicket.status || '').toLowerCase() !== 'procesado'">
                 <label>Payload (Capa Encriptada)</label>
                 <div class="code-block payload-block">
                     {{ getTruncatedContent(selectedTicket.payload, 4) }}
@@ -202,47 +793,60 @@
             </div>
 
             <div class="modal-actions single">
-                <button class="btn-modal-cancel" (click)="closeTicketModal()">Cerrar</button>
+                <button type="button" class="btn-modal-cancel" (click)="closeTicketModal()">Cerrar</button>
             </div>
         </div>
     </div>
 </div>
 
-<!-- Modal Transferir Reporte -->
-<div class="modal-overlay" *ngIf="isTransferModalOpen">
-    <div class="modal-card confirm-modal fade-in-up">
-        <!-- Close Button -->
-        <button class="btn-close-modal-x" (click)="closeTransferModal()">
+<!-- ========================================================= -->
+<!-- MODAL: EXPORTAR / TRANSFERIR REPORTE CONSOLIDADO SANEADO  -->
+<!-- ========================================================= -->
+<div class="modal-overlay" *ngIf="isTransferModalOpen" (click)="closeTransferModal()">
+    <div class="modal-card confirm-modal fade-in-up" (click)="$event.stopPropagation()">
+        <button type="button" class="btn-close-modal-x" (click)="closeTransferModal()">
             <i class="fas fa-times"></i>
         </button>
 
         <div class="center-icon">
-            <div class="modal-icon info pulse-animation">
-                <i class="fas fa-file-export"></i>
+            <div class="modal-icon emerald-icon">
+                <i class="fas fa-file-shield"></i>
             </div>
         </div>
 
-        <h3 class="modal-title">Transferir Reporte</h3>
-        <p class="modal-text">Se enviará un reporte consolidado de los eventos actuales al servidor central para su
-            análisis.</p>
+        <h3 class="modal-title">Exportar Auditoría Consolidada</h3>
+        <p class="modal-text">
+            Genera un paquete consolidado (Sandbox, Red/Apps y Buzón Seguro) con redacción automática de JWT, cookies y llaves.
+        </p>
+
+        <div class="transfer-format-selector">
+            <button type="button" [class.selected]="transferFormat === 'json'" (click)="transferFormat = 'json'">
+                <i class="fas fa-file-code"></i> JSON Estructurado
+            </button>
+            <button type="button" [class.selected]="transferFormat === 'text'" (click)="transferFormat = 'text'">
+                <i class="fas fa-file-alt"></i> Texto Plano (.TXT)
+            </button>
+        </div>
 
         <div class="modal-actions">
-            <!-- Cancel Left, Confirm Right -->
-            <button class="btn-modal-cancel" (click)="closeTransferModal()">Cancelar</button>
-            <button class="btn-modal-acept primary-action" (click)="confirmTransfer()">Enviar Reporte</button>
+            <button type="button" class="btn-modal-cancel" (click)="closeTransferModal()">Cancelar</button>
+            <button type="button" class="btn-modal-acept primary-action" (click)="confirmTransfer()">
+                Exportar Reporte
+            </button>
         </div>
     </div>
 </div>
 
-<!-- Modal Detalle Monitor -->
-<div class="modal-overlay" *ngIf="selectedLog">
-    <div class="modal-card log-detail-modal fade-in-up">
-        <!-- Close Button -->
-        <button class="btn-close-modal-x" (click)="closeModal()">
+<!-- ========================================================= -->
+<!-- MODAL: DETALLE DE EVENTO DEL MONITOR                      -->
+<!-- ========================================================= -->
+<div class="modal-overlay" *ngIf="selectedLog" (click)="closeModal()">
+    <div class="modal-card log-detail-modal fade-in-up" (click)="$event.stopPropagation()">
+        <button type="button" class="btn-close-modal-x" (click)="closeModal()">
             <i class="fas fa-times"></i>
         </button>
 
-        <h3 class="modal-title centered">Detalle de Evento</h3>
+        <h3 class="modal-title centered">Detalle de Evento (Saneado)</h3>
 
         <div class="modal-body-scrollable">
             <div class="log-detail-header">
@@ -252,7 +856,7 @@
                 </div>
                 <div class="detail-item">
                     <span class="label">Tipo</span>
-                    <span class="badge" [ngClass]="selectedLog.log_type.toLowerCase()">{{ selectedLog.log_type }}</span>
+                    <span class="badge" [ngClass]="(selectedLog.log_type || 'log').toLowerCase()">{{ selectedLog.log_type }}</span>
                 </div>
                 <div class="detail-item">
                     <span class="label">Hora</span>
@@ -260,8 +864,9 @@
                 </div>
                 <div class="detail-item" *ngIf="selectedLog.details?.status">
                     <span class="label">Estado</span>
-                    <span class="status-pill" [class.error]="selectedLog.details.status >= 400">{{
-                        selectedLog.details.status }}</span>
+                    <span class="status-pill" [class.error]="selectedLog.details.status >= 400">
+                        {{ selectedLog.details.status }}
+                    </span>
                 </div>
                 <div class="detail-item" *ngIf="selectedLog.details?.method">
                     <span class="label">Método</span>
@@ -282,10 +887,11 @@
             <div class="extended-details" *ngIf="selectedLog.details">
                 <div class="detail-section"
                     *ngIf="selectedLog.details.request_headers && (selectedLog.details.request_headers | json) !== '{}'">
-                    <label>Headers</label>
+                    <label>Headers (Secretos Redactados)</label>
                     <div class="code-block headers-block">
-                        <div *ngFor="let item of selectedLog.details.request_headers | keyvalue"><span class="key">{{
-                                item.key }}:</span> <span class="val">{{ item.value }}</span></div>
+                        <div *ngFor="let item of selectedLog.details.request_headers | keyvalue">
+                            <span class="key">{{ item.key }}:</span> <span class="val">{{ item.value }}</span>
+                        </div>
                     </div>
                 </div>
                 <div class="detail-section" *ngIf="selectedLog.details.request_payload">
@@ -299,16 +905,16 @@
             </div>
 
             <div class="modal-actions single">
-                <button class="btn-modal-cancel" (click)="closeModal()">Cerrar</button>
+                <button type="button" class="btn-modal-cancel" (click)="closeModal()">Cerrar</button>
             </div>
         </div>
     </div>
 </div>
 
-<!-- Modal Confirmacion Borrado -->
-<div class="modal-overlay" *ngIf="isConfirmModalOpen">
-    <div class="modal-card confirm-modal fade-in-up">
-        <button class="btn-close-modal-x" (click)="cancelClearLogs()">
+<!-- MODAL CONFIRMACIÓN BORRADO LOGS -->
+<div class="modal-overlay" *ngIf="isConfirmModalOpen" (click)="cancelClearLogs()">
+    <div class="modal-card confirm-modal fade-in-up" (click)="$event.stopPropagation()">
+        <button type="button" class="btn-close-modal-x" (click)="cancelClearLogs()">
             <i class="fas fa-times"></i>
         </button>
 
@@ -319,20 +925,20 @@
         </div>
 
         <h3 class="modal-title">¿Eliminar Registros?</h3>
-        <p class="modal-text">Esta acción eliminará todos los logs de las aplicaciones seleccionadas. No se puede
-            deshacer.</p>
+        <p class="modal-text">
+            Esta acción limpiará los registros locales de las aplicaciones monitorizadas. No se puede deshacer.
+        </p>
 
         <div class="modal-actions">
-            <button class="btn-modal-cancel" (click)="cancelClearLogs()">Cancelar</button>
-            <button class="btn-modal-confirm delete-action" (click)="confirmClearLogs()">Eliminar Todo</button>
+            <button type="button" class="btn-modal-cancel" (click)="cancelClearLogs()">Cancelar</button>
+            <button type="button" class="btn-modal-confirm delete-action" (click)="confirmClearLogs()">Eliminar Todo</button>
         </div>
     </div>
 </div>
 
-<!-- Modal Confirmación Eliminar Ticket (Elegante) -->
-<div class="modal-overlay" *ngIf="isDeleteModalOpen">
-    <div class="modal-card activity-modal fade-in-up">
-
+<!-- MODAL CONFIRMACIÓN ELIMINAR TICKET -->
+<div class="modal-overlay" *ngIf="isDeleteModalOpen" (click)="cancelDeleteTicket()">
+    <div class="modal-card activity-modal fade-in-up" (click)="$event.stopPropagation()">
         <div class="modal-body-clean">
             <div class="modal-visual-header error-header">
                 <div class="icon-pulse-wrapper error-pulse">
@@ -344,18 +950,20 @@
 
             <p class="modal-msg-clean">
                 ¿Estás seguro de quitar el ticket <strong>#{{ ticketToDelete?.auth_id }}</strong>?
-                <br><span class="sub-text">Esta acción revocará la petición y eliminará el registro de la base de datos
-                    permanentemente.</span>
+                <br><span class="sub-text">Esta acción revocará la petición y eliminará el registro permanentemente.</span>
             </p>
 
             <div class="modal-actions-spread">
-                <button class="btn-modal-confirm elegant-delete" (click)="confirmDeleteTicket()">
+                <button type="button" class="btn-modal-confirm elegant-delete" (click)="confirmDeleteTicket()">
                     Quitar
                 </button>
-                <button class="btn-modal-cancel-elegant" (click)="cancelDeleteTicket()">
+                <button type="button" class="btn-modal-cancel-elegant" (click)="cancelDeleteTicket()">
                     Cancelar
                 </button>
             </div>
         </div>
     </div>
 </div>
+
+<!-- MODAL CORE DB (Migrado desde Dashboard) -->
+<app-storage *ngIf="showDbModal" (close)="closeDbModal()"></app-storage>

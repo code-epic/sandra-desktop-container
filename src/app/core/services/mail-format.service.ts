@@ -3,26 +3,75 @@ import { Injectable } from '@angular/core';
 export type BodyFormat = 'html' | 'md' | 'json' | 'code' | 'mixed';
 export interface MailBlock { type: BodyFormat; content: string; lang?: string; }
 
-const ALLOWED_TAGS = new Set(['p','br','b','strong','i','em','u','s','ul','ol','li','blockquote','pre','code','h1','h2','h3','h4','h5','h6','hr','table','thead','tbody','tr','td','th','a','img','span','div','details','summary']);
+const ALLOWED_TAGS = new Set([
+  'p', 'br', 'b', 'strong', 'i', 'em', 'u', 's', 'mark', 'sub', 'sup', 'small',
+  'ul', 'ol', 'li', 'blockquote', 'pre', 'code',
+  'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr',
+  'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th', 'colgroup', 'col',
+  'a', 'img', 'figure', 'figcaption',
+  'span', 'div', 'section', 'header', 'footer', 'aside',
+  'details', 'summary'
+]);
+
 const ALLOWED_ATTRS: Record<string, Set<string>> = {
-  a: new Set(['href','title','class']),
-  img: new Set(['src','alt','title','class']),
-  td: new Set(['colspan','rowspan','class']),
-  th: new Set(['colspan','rowspan','class']),
+  a: new Set(['href', 'title', 'class']),
+  img: new Set(['src', 'alt', 'title', 'class', 'width', 'height']),
+  td: new Set(['colspan', 'rowspan', 'class']),
+  th: new Set(['colspan', 'rowspan', 'class']),
+  col: new Set(['span', 'width', 'class']),
+  colgroup: new Set(['span', 'class']),
   code: new Set(['class']),
-  pre: new Set(['class']),
+  pre: new Set(['class', 'data-lang']),
   span: new Set(['class']),
   div: new Set(['class']),
   p: new Set(['class']),
-  details: new Set(['open','class']),
+  figure: new Set(['class']),
+  figcaption: new Set(['class']),
+  section: new Set(['class']),
+  header: new Set(['class']),
+  footer: new Set(['class']),
+  aside: new Set(['class']),
+  table: new Set(['class']),
+  ol: new Set(['class', 'start', 'type']),
+  ul: new Set(['class']),
+  details: new Set(['open', 'class']),
   summary: new Set(['class']),
 };
+
+/** Lista blanca de propiedades CSS seguras para documentos Word-grade (previene UI spoofing y exfiltración). */
+const SAFE_CSS_PROPS = new Set([
+  'width', 'max-width', 'min-width', 'height', 'max-height', 'min-height',
+  'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
+  'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+  'border', 'border-top', 'border-right', 'border-bottom', 'border-left',
+  'border-width', 'border-style', 'border-color', 'border-radius',
+  'border-collapse', 'border-spacing', 'table-layout',
+  'background', 'background-color', 'color', 'opacity',
+  'font', 'font-family', 'font-size', 'font-weight', 'font-style', 'font-variant',
+  'text-align', 'text-decoration', 'text-indent', 'text-transform',
+  'letter-spacing', 'line-height', 'vertical-align', 'white-space', 'word-break', 'overflow-wrap',
+  'float', 'clear', 'display', 'flex', 'flex-direction', 'flex-wrap', 'justify-content', 'align-items', 'gap',
+  'column-count', 'column-gap', 'column-rule', 'column-span',
+  'list-style', 'list-style-type',
+  'object-fit', 'object-position', 'box-sizing', 'overflow',
+  'page-break-after', 'page-break-before', 'page-break-inside',
+  'break-after', 'break-before', 'break-inside',
+  'position', 'top', 'left', 'right', 'bottom', 'z-index', 'box-shadow'
+]);
+
+/** Atributos data-* seguros del motor de documento Sandra. */
+const SAFE_DATA_ATTR_RE = /^data-(sdc-[a-z0-9-]+|page-break|section-break|page-size|margin-px|margin-top-px|margin-bottom-px|first-indent-px|watermark|watermark-angle|watermark-opacity|classification|header-first-diff|header-first|orientation|cols|wrap|crop|orig-w|orig-h|img-id|callout|lang)$/i;
 
 @Injectable({ providedIn: 'root' })
 export class MailFormatService {
 
   escapeHtml(s: string): string {
-    return (s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    return (s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   sanitizeHtml(html: string): string {
@@ -34,38 +83,164 @@ export class MailFormatService {
     return root.innerHTML;
   }
 
-  /** Saneado para cuerpos legacy que usan estilos inline (plantillas propias). Conserva style filtrado. */
-  sanitizeLegacyHtml(html: string): string {
+  /**
+   * Sanitizador Word-grade Zero-Trust para documentos enriquecidos, plantillas e hilos.
+   * Conserva estructura de páginas, secciones, tablas, callouts e imágenes recortadas/flotantes,
+   * bloqueando scripts, position:fixed/sticky, z-index abusivos y URLs remotas no autorizadas.
+   */
+  sanitizeDocumentHtml(html: string): string {
     if (!html) return '';
     const doc = new DOMParser().parseFromString(`<div>${html}</div>`, 'text/html');
     const root = doc.body.firstElementChild as HTMLElement | null;
     if (!root) return '';
-    const dangerous = new Set(['script','style','iframe','object','embed','form','input','textarea','select','button','link','meta','base','svg','math']);
-    const walkLegacy = (node: Element) => {
+
+    const dangerousTags = new Set([
+      'script', 'style', 'iframe', 'object', 'embed', 'form', 'input',
+      'textarea', 'select', 'button', 'link', 'meta', 'base', 'svg', 'math', 'applet'
+    ]);
+
+    const walkDoc = (node: Element) => {
       for (const el of Array.from(node.children)) {
         const tag = el.tagName.toLowerCase();
-        if (dangerous.has(tag)) { el.remove(); continue; }
+        if (dangerousTags.has(tag)) {
+          el.remove();
+          continue;
+        }
+        if (!ALLOWED_TAGS.has(tag) && tag !== 'font') {
+          const parent = el.parentNode;
+          if (parent) {
+            while (el.firstChild) parent.insertBefore(el.firstChild, el);
+            parent.removeChild(el);
+          }
+          continue;
+        }
+
+        // Eliminar artefactos temporales de edición si quedaran
+        if (el.hasAttribute('data-sdc-ui-only')) {
+          el.remove();
+          continue;
+        }
+
         for (const attr of Array.from(el.attributes)) {
           const name = attr.name.toLowerCase();
-          const val = attr.value || '';
-          if (name.startsWith('on')) { el.removeAttribute(attr.name); continue; }
-          if ((name === 'href' || name === 'src' || name === 'action' || name === 'xlink:href') &&
-              /^\s*(javascript:|data:text\/html|vbscript:)/i.test(val.trim())) {
-            el.removeAttribute(attr.name); continue;
+          const val = (attr.value || '').trim();
+
+          if (name.startsWith('on') || name === 'contenteditable' || name === 'spellcheck' || name === 'draggable') {
+            el.removeAttribute(attr.name);
+            continue;
           }
+
+          if (name === 'href') {
+            if (!/^(https?:|mailto:|cid:|#)/i.test(val)) {
+              el.removeAttribute(attr.name);
+            } else {
+              el.setAttribute('rel', 'noopener noreferrer');
+              if (!val.startsWith('#')) el.setAttribute('target', '_blank');
+            }
+            continue;
+          }
+
+          if (name === 'src') {
+            const safeSrc = /^(data:image\/(png|jpeg|jpg|gif|webp);base64,|cid:|assets\/[a-z0-9_./-]+\.(png|jpg|jpeg|webp|gif|svg)$)/i.test(val);
+            if (!safeSrc) {
+              el.removeAttribute(attr.name);
+            }
+            continue;
+          }
+
           if (name === 'style') {
-            const cleaned = val
-              .replace(/expression\s*\([^)]*\)/gi, '')
-              .replace(/url\s*\(\s*['"]?\s*(javascript|data:text\/html)[^)]*\)/gi, '')
-              .replace(/@import[^;]*/gi, '');
-            el.setAttribute('style', cleaned);
+            const cleanedStyle = this.filterSafeCss(val);
+            if (cleanedStyle) {
+              el.setAttribute('style', cleanedStyle);
+            } else {
+              el.removeAttribute('style');
+            }
+            continue;
+          }
+
+          if (name === 'class') {
+            const safeClasses = val
+              .split(/\s+/)
+              .filter(c => /^[a-z0-9_-]{1,64}$/i.test(c) && c !== 'sdc-img-selected')
+              .join(' ');
+            if (safeClasses) el.setAttribute('class', safeClasses);
+            else el.removeAttribute('class');
+            continue;
+          }
+
+          if (name.startsWith('data-')) {
+            if (!SAFE_DATA_ATTR_RE.test(name)) {
+              el.removeAttribute(attr.name);
+            }
+            continue;
+          }
+
+          const tagAllowed = ALLOWED_ATTRS[tag];
+          const fontAllowed = tag === 'font' && (name === 'size' || name === 'face' || name === 'color');
+          if (!fontAllowed && (!tagAllowed || !tagAllowed.has(name))) {
+            el.removeAttribute(attr.name);
           }
         }
-        walkLegacy(el);
+
+        walkDoc(el);
       }
     };
-    walkLegacy(root);
+
+    walkDoc(root);
     return root.innerHTML;
+  }
+
+  /** Saneado para cuerpos legacy que usan estilos inline (plantillas propias). Delega en sanitizeDocumentHtml. */
+  sanitizeLegacyHtml(html: string): string {
+    return this.sanitizeDocumentHtml(html);
+  }
+
+  private filterSafeCss(rawStyle: string): string {
+    if (!rawStyle) return '';
+    const declarations = rawStyle.split(';');
+    const safeDecls: string[] = [];
+
+    for (const decl of declarations) {
+      const colonIdx = decl.indexOf(':');
+      if (colonIdx <= 0) continue;
+      const prop = decl.slice(0, colonIdx).trim().toLowerCase();
+      let value = decl.slice(colonIdx + 1).trim();
+      if (!prop || !value) continue;
+
+      // Permitir custom property controlada de paginación o propiedades en whitelist
+      if (!SAFE_CSS_PROPS.has(prop)) continue;
+
+      // Bloquear vectores de ataque en valores CSS
+      if (/expression\s*\(|javascript:|vbscript:|data:text\/html|@import|url\s*\(/i.test(value)) {
+        continue;
+      }
+
+      if (prop === 'position') {
+        const vLower = value.toLowerCase();
+        if (vLower !== 'relative' && vLower !== 'absolute' && vLower !== 'static') {
+          continue;
+        }
+      }
+
+      if (prop === 'display') {
+        const vLower = value.toLowerCase();
+        const allowedDisplay = new Set([
+          'block', 'inline', 'inline-block', 'flex', 'inline-flex',
+          'table', 'table-row', 'table-cell', 'list-item', 'none'
+        ]);
+        if (!allowedDisplay.has(vLower)) continue;
+      }
+
+      if (prop === 'z-index') {
+        const z = parseInt(value, 10);
+        if (!Number.isFinite(z)) continue;
+        value = String(Math.max(-1, Math.min(20, z)));
+      }
+
+      safeDecls.push(`${prop}: ${value}`);
+    }
+
+    return safeDecls.join('; ');
   }
 
   private walk(node: Element): void {
@@ -75,14 +250,12 @@ export class MailFormatService {
       if (!ALLOWED_TAGS.has(tag)) {
         const parent = el.parentNode;
         if (!parent) continue;
-        // keep safe children for non-dangerous wrappers, drop dangerous entirely
-        const dangerous = ['script','style','iframe','object','embed','form','input','textarea','select','button','link','meta','base'];
+        const dangerous = ['script', 'style', 'iframe', 'object', 'embed', 'form', 'input', 'textarea', 'select', 'button', 'link', 'meta', 'base'];
         if (dangerous.includes(tag)) { parent.removeChild(el); continue; }
         while (el.firstChild) parent.insertBefore(el.firstChild, el);
         parent.removeChild(el);
         continue;
       }
-      // strip attrs
       const allowed = ALLOWED_ATTRS[tag] || new Set();
       for (const attr of Array.from(el.attributes)) {
         const name = attr.name.toLowerCase();
@@ -152,9 +325,8 @@ export class MailFormatService {
       if (ol) { if (listMode !== 'ol') { flushList(); out += '<ol>'; listMode = 'ol'; } out += `<li>${inline(ol[1])}</li>`; i++; continue; }
       if (line.trim() === '') { flushList(); i++; continue; }
       flushList();
-      // table
-      if (line.includes('|') && i + 1 < lines.length && /^\s*\|?[\s:-]+\|/.test(lines[i+1])) {
-        const parseRow = (r: string) => r.trim().replace(/^\||\|$/g,'').split('|').map(c => c.trim());
+      if (line.includes('|') && i + 1 < lines.length && /^\s*\|?[\s:-]+\|/.test(lines[i + 1])) {
+        const parseRow = (r: string) => r.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
         const headers = parseRow(line); i += 2;
         out += '<table><thead><tr>' + headers.map(h => `<th>${inline(h)}</th>`).join('') + '</tr></thead><tbody>';
         while (i < lines.length && lines[i].includes('|') && lines[i].trim() !== '') {
@@ -178,25 +350,22 @@ export class MailFormatService {
   }
 
   private highlight(esc: string, lang: string): string {
-    // esc already HTML-escaped; work with escaped tokens carefully
     const keywords: Record<string, string[]> = {
-      javascript: ['const','let','var','function','return','if','else','for','while','class','import','from','export','async','await','try','catch','new','throw','switch','case','break','default','true','false','null','undefined'],
-      typescript: ['const','let','var','function','return','if','else','for','while','class','import','from','export','async','await','try','catch','new','throw','switch','case','break','default','true','false','null','undefined','type','interface','implements','extends','public','private','readonly'],
-      go: ['package','import','func','return','if','else','for','range','type','struct','interface','go','defer','select','case','switch','default','var','const','map','chan','nil','true','false','err'],
-      rust: ['fn','let','mut','pub','use','mod','struct','enum','impl','trait','return','if','else','for','while','match','loop','async','await','move','self','Self','true','false','Some','None','Ok','Err'],
-      python: ['def','return','if','elif','else','for','while','class','import','from','as','try','except','finally','with','lambda','True','False','None','and','or','not','in','is','async','await'],
-      sql: ['SELECT','FROM','WHERE','INSERT','UPDATE','DELETE','CREATE','TABLE','ALTER','JOIN','LEFT','RIGHT','INNER','ON','AND','OR','NOT','NULL','VALUES','SET','ORDER','BY','GROUP','LIMIT','INDEX','INTO'],
-      bash: ['if','then','else','fi','for','do','done','echo','export','return','exit','case','esac','in','local'],
+      javascript: ['const', 'let', 'var', 'function', 'return', 'if', 'else', 'for', 'while', 'class', 'import', 'from', 'export', 'async', 'await', 'try', 'catch', 'new', 'throw', 'switch', 'case', 'break', 'default', 'true', 'false', 'null', 'undefined'],
+      typescript: ['const', 'let', 'var', 'function', 'return', 'if', 'else', 'for', 'while', 'class', 'import', 'from', 'export', 'async', 'await', 'try', 'catch', 'new', 'throw', 'switch', 'case', 'break', 'default', 'true', 'false', 'null', 'undefined', 'type', 'interface', 'implements', 'extends', 'public', 'private', 'readonly'],
+      go: ['package', 'import', 'func', 'return', 'if', 'else', 'for', 'range', 'type', 'struct', 'interface', 'go', 'defer', 'select', 'case', 'switch', 'default', 'var', 'const', 'map', 'chan', 'nil', 'true', 'false', 'err'],
+      rust: ['fn', 'let', 'mut', 'pub', 'use', 'mod', 'struct', 'enum', 'impl', 'trait', 'return', 'if', 'else', 'for', 'while', 'match', 'loop', 'async', 'await', 'move', 'self', 'Self', 'true', 'false', 'Some', 'None', 'Ok', 'Err'],
+      python: ['def', 'return', 'if', 'elif', 'else', 'for', 'while', 'class', 'import', 'from', 'as', 'try', 'except', 'finally', 'with', 'lambda', 'True', 'False', 'None', 'and', 'or', 'not', 'in', 'is', 'async', 'await'],
+      sql: ['SELECT', 'FROM', 'WHERE', 'INSERT', 'UPDATE', 'DELETE', 'CREATE', 'TABLE', 'ALTER', 'JOIN', 'LEFT', 'RIGHT', 'INNER', 'ON', 'AND', 'OR', 'NOT', 'NULL', 'VALUES', 'SET', 'ORDER', 'BY', 'GROUP', 'LIMIT', 'INDEX', 'INTO'],
+      bash: ['if', 'then', 'else', 'fi', 'for', 'do', 'done', 'echo', 'export', 'return', 'exit', 'case', 'esac', 'in', 'local'],
       json: [],
-      yaml: ['true','false','null'],
+      yaml: ['true', 'false', 'null'],
       html: [],
       xml: [],
     };
     const kw = keywords[lang] || keywords['javascript'] || [];
     let s = esc;
-    // strings
     s = s.replace(/(&quot;(?:(?!&quot;).)*&quot;|&#39;(?:(?!&#39;).)*&#39;|`[^`]*`)/g, '<span class="mail-tok-str">$1</span>');
-    // comments
     if (lang === 'python' || lang === 'bash' || lang === 'yaml') {
       s = s.replace(/(^|[^:])(#.*)$/gm, '$1<span class="mail-tok-com">$2</span>');
     } else if (lang === 'sql') {
@@ -204,11 +373,9 @@ export class MailFormatService {
     } else if (lang !== 'json') {
       s = s.replace(/(\/\/.*)$/gm, '<span class="mail-tok-com">$1</span>');
     }
-    // numbers
     s = s.replace(/\b(\d+(?:\.\d+)?)\b/g, '<span class="mail-tok-num">$1</span>');
-    // keywords
     for (const k of kw) {
-      const re = new RegExp(`\\b(${k})\\b`, lang === 'sql' ? 'g' : 'g');
+      const re = new RegExp(`\\b(${k})\\b`, 'g');
       s = s.replace(re, '<span class="mail-tok-kw">$1</span>');
     }
     return s;
@@ -217,7 +384,7 @@ export class MailFormatService {
   renderJson(value: any): string {
     const pretty = typeof value === 'string' ? this.prettyJsonString(value) : JSON.stringify(value, null, 2);
     const escaped = this.escapeHtml(pretty || '');
-    return `<details class="mail-json" open><summary class="mail-json-summary">JSON</summary><pre class="mail-code" data-lang="json"><code>${this.highlight(escaped,'json')}</code></pre></details>`;
+    return `<details class="mail-json" open><summary class="mail-json-summary">JSON</summary><pre class="mail-code" data-lang="json"><code>${this.highlight(escaped, 'json')}</code></pre></details>`;
   }
 
   prettyJsonString(s: string): string {
@@ -241,7 +408,7 @@ export class MailFormatService {
   }
 
   flattenToHtml(format: BodyFormat, source: string, blocks?: MailBlock[]): string {
-    if (format === 'html') return this.sanitizeLegacyHtml(source);
+    if (format === 'html') return this.sanitizeDocumentHtml(source);
     if (format === 'md') return this.renderMarkdown(source);
     if (format === 'json') {
       const v = this.validateJson(source);

@@ -6,7 +6,7 @@ import { PerformanceService, PerformanceProfile } from '../../core/services/perf
 import { UpdateService } from '../../core/services/update.service';
 import { ModalService } from '../../core/services/modal.service';
 import { UtilsService } from '../../core/services/utils.service';
-import { SecurityService } from '../../core/services/security.service';
+import { SecurityService, SecurityConfig, TlsChannelAssessment, SandboxAuditEntry } from '../../core/services/security.service';
 import { invoke } from '@tauri-apps/api/core';
 import { ISandraJwtPayload } from '../../core/models/security.model';
 import { SnapService } from '../../core/services/snap.service';
@@ -57,6 +57,18 @@ export class ConfigComponent implements OnInit {
   policiesHtml = POLICIES_HTML;
   version: string = '1.0.0 Alpha';
   buildDateStr: string = '';
+  buildInfo: any = null;
+
+  // --- Sandbox, TLS & Auditoría Saneada ---
+  tlsChannels: TlsChannelAssessment[] = [];
+  tlsProbeUrl: string = 'https://code-epic.com/consola/';
+  tlsProbeResult: TlsChannelAssessment | null = null;
+  securityPolicy: SecurityConfig | null = null;
+  customCaPemDraft: string = '';
+  allowLanSelfSignedDraft: boolean = true;
+  sandboxAuditEvents: SandboxAuditEntry[] = [];
+  isSandboxLoading: boolean = false;
+  isExportingAudit: boolean = false;
 
   perfOptions = [
     { label: 'Automático (Recomendado)', value: 'auto' },
@@ -158,6 +170,7 @@ export class ConfigComponent implements OnInit {
   async loadBuildInfo() {
     try {
       const info: any = await invoke('get_build_info');
+      this.buildInfo = info;
       this.version = info.version;
       if (info.build_timestamp) {
         const date = new Date(info.build_timestamp * 1000);
@@ -856,6 +869,144 @@ export class ConfigComponent implements OnInit {
     this.projectProfileService.resetDefaults();
     this.snapService.show('Patrones de proyectos restaurados', undefined, 'info', 'fa-undo');
     this.cdr.detectChanges();
+  }
+
+  // --- Sandbox, TLS & Auditoría Saneada ---
+  async openSandboxTab() {
+    this.activeConfigTab = 'sandbox';
+    await this.loadSandboxAndTlsState();
+  }
+
+  async loadSandboxAndTlsState() {
+    this.isSandboxLoading = true;
+    this.cdr.detectChanges();
+    try {
+      const [cfg, tls, events] = await Promise.all([
+        this.securityService.getSecurityConfig(),
+        this.securityService.getTlsStatus(),
+        this.securityService.listSandboxAuditEvents(60),
+      ]);
+      this.securityPolicy = cfg;
+      this.customCaPemDraft = cfg.custom_ca_pem || '';
+      this.allowLanSelfSignedDraft = cfg.allow_lan_self_signed !== false;
+      this.tlsChannels = tls || [];
+      this.sandboxAuditEvents = events || [];
+    } catch (e) {
+      console.error('Error cargando estado de Sandbox/TLS:', e);
+    } finally {
+      this.isSandboxLoading = false;
+      this.cdr.detectChanges();
+    }
+  }
+
+  async probeTlsUrl() {
+    const url = (this.tlsProbeUrl || '').trim();
+    if (!url) return;
+    try {
+      this.tlsProbeResult = await this.securityService.assessTlsUrl(url);
+      this.cdr.detectChanges();
+    } catch (e) {
+      this.snapService.show('No se pudo evaluar la URL TLS', undefined, 'error', 'fa-exclamation-circle');
+    }
+  }
+
+  async importCaPemFile() {
+    try {
+      const { open } = await import('@tauri-apps/plugin-dialog');
+      const selected = await open({
+        multiple: false,
+        filters: [{ name: 'Certificados CA PEM/CRT', extensions: ['pem', 'crt', 'cer'] }],
+      });
+      if (typeof selected === 'string' && selected) {
+        const { readTextFile } = await import('@tauri-apps/plugin-fs');
+        const pemText = await readTextFile(selected);
+        if (!pemText.includes('BEGIN CERTIFICATE')) {
+          this.snapService.show('El archivo no contiene un bloque PEM válido', undefined, 'warning', 'fa-exclamation-triangle');
+          return;
+        }
+        this.customCaPemDraft = this.customCaPemDraft.trim()
+          ? `${this.customCaPemDraft.trim()}\n${pemText.trim()}`
+          : pemText.trim();
+        this.snapService.show('Certificado CA cargado en el borrador', undefined, 'success', 'fa-certificate');
+        this.cdr.detectChanges();
+      }
+    } catch (e) {
+      console.error('Error importando CA PEM:', e);
+      this.snapService.show('No se pudo leer el certificado seleccionado', undefined, 'error', 'fa-times-circle');
+    }
+  }
+
+  async saveTlsPolicy() {
+    try {
+      const base = this.securityPolicy || (await this.securityService.getSecurityConfig());
+      await this.securityService.updateSecurityConfig({
+        password_format_regex: base.password_format_regex || '^.{8,}$',
+        reporting_level: base.reporting_level || 'Medium',
+        audit_level: base.audit_level || 'Standard',
+        cache_enabled: base.cache_enabled !== false,
+        custom_ca_pem: this.customCaPemDraft.trim(),
+        allow_lan_self_signed: this.allowLanSelfSignedDraft,
+      });
+      this.audioService.playSound('success');
+      this.snapService.show('Política TLS y certificados CA actualizados', undefined, 'success', 'fa-shield-alt');
+      await this.loadSandboxAndTlsState();
+      if (this.tlsProbeResult) {
+        await this.probeTlsUrl();
+      }
+    } catch (e) {
+      this.snapService.show('Error guardando política TLS: ' + e, undefined, 'error', 'fa-times-circle');
+    }
+  }
+
+  async lockMemoryVault() {
+    try {
+      await this.securityService.lockVaultSession();
+      this.audioService.playSound('success');
+      this.snapService.show('Bóveda bloqueada y llaves purgadas de memoria RAM', undefined, 'info', 'fa-lock');
+      await this.loadSandboxAndTlsState();
+    } catch (e) {
+      this.snapService.show('Error al bloquear bóveda: ' + e, undefined, 'error', 'fa-times-circle');
+    }
+  }
+
+  async purgeEphemeralSandbox() {
+    try {
+      await this.securityService.purgeSandboxEphemeral();
+      this.audioService.playSound('success');
+      this.snapService.show('Datos efímeros del sandbox eliminados', undefined, 'success', 'fa-broom');
+      await this.loadSandboxAndTlsState();
+    } catch (e) {
+      this.snapService.show('Error purgando datos efímeros: ' + e, undefined, 'error', 'fa-times-circle');
+    }
+  }
+
+  async exportSanitizedAuditReport(format: 'json' | 'text') {
+    if (this.isExportingAudit) return;
+    this.isExportingAudit = true;
+    this.cdr.detectChanges();
+    try {
+      const content = await this.securityService.exportSanitizedAudit(format, 2000);
+      const ext = format === 'text' ? 'txt' : 'json';
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const { save } = await import('@tauri-apps/plugin-dialog');
+      const targetPath = await save({
+        defaultPath: `auditoria_sdc_saneada_${stamp}.${ext}`,
+        filters: [{ name: format === 'text' ? 'Reporte Texto' : 'Reporte JSON', extensions: [ext] }],
+      });
+      if (targetPath) {
+        const { writeFile } = await import('@tauri-apps/plugin-fs');
+        await writeFile(targetPath, new TextEncoder().encode(content));
+        this.audioService.playSound('success');
+        this.snapService.show('Auditoría saneada exportada sin secretos', undefined, 'success', 'fa-file-shield');
+        await this.loadSandboxAndTlsState();
+      }
+    } catch (e) {
+      console.error('Error exportando auditoría saneada:', e);
+      this.snapService.show('No se pudo exportar el reporte saneado', undefined, 'error', 'fa-times-circle');
+    } finally {
+      this.isExportingAudit = false;
+      this.cdr.detectChanges();
+    }
   }
 }
 

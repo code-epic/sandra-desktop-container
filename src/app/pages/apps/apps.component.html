@@ -47,6 +47,14 @@
             <span class="tile-badge tile-badge-csrf" *ngIf="app.is_csrf_sync" title="CSRF Auto-Sync">
                 <i class="fas fa-sync-alt"></i>
             </span>
+            <span class="tile-badge tile-badge-sandbox-strict" *ngIf="app.sandbox_mode === 'strict' || app.ephemeral"
+                [title]="app.ephemeral ? 'Sandbox Efímero Activo' : 'Sandbox Estricto Activo'">
+                <i class="fas" [class.fa-user-secret]="app.ephemeral" [class.fa-lock]="!app.ephemeral"></i>
+            </span>
+            <span class="tile-badge tile-badge-private-ssl" *ngIf="hasPrivateSslOrRoute(app)"
+                [title]="'Ruta Privada / SSL: ' + (app.private_domain || '') + (app.private_ip ? ' → ' + app.private_ip : '')">
+                <i class="fas fa-certificate"></i>
+            </span>
 
             <!-- Main Content Layer -->
             <div class="tile-body">
@@ -120,10 +128,14 @@
             </div>
         </div>
 
-        <!-- Tab Navigation Header -->
+        <!-- Tab Navigation Header (3 Pestañas Ordenadas) -->
         <div class="modal-tabs">
             <div class="tab-btn" [class.active]="activeTab === 'general'" (click)="activeTab = 'general'">
-                <i class="fas fa-info-circle"></i> General
+                <i class="fas fa-info-circle"></i> General & Endpoint
+            </div>
+            <div class="tab-btn" [class.active]="activeTab === 'ssl'" (click)="activeTab = 'ssl'">
+                <i class="fas fa-certificate"></i> Dominio Local & SSL
+                <span class="tab-ssl-dot" *ngIf="hasPrivateSslOrRoute(currentApp)" title="Enrutamiento o SSL privado configurado"></span>
             </div>
             <div class="tab-btn" [class.active]="activeTab === 'modes'" (click)="activeTab = 'modes'">
                 <i class="fas fa-shield-alt"></i> Modos y Seguridad
@@ -132,7 +144,7 @@
 
         <div class="modal-body scrollable-y">
 
-            <!-- TAB 1: GENERAL CONFIGURATION -->
+            <!-- TAB 1: GENERAL & ENDPOINT -->
             <div *ngIf="activeTab === 'general'" class="fade-in general-form-stack">
                 <!-- IDENTITY ROW -->
                 <div class="simple-identity-row">
@@ -153,43 +165,197 @@
                         <div class="row-grid-2">
                             <div class="input-card">
                                 <div class="input-label">Nombre Comercial</div>
-                                <input type="text" [(ngModel)]="currentApp.name" placeholder="Ej: Gestión Documentos"
+                                <input type="text" [(ngModel)]="currentApp.name" placeholder="Ej: Consola Sandra Local"
                                     class="input-field-clean">
                             </div>
                             <div class="input-card">
                                 <div class="input-label">Identificador de Sistema</div>
                                 <input type="text" [(ngModel)]="currentApp.app_id" [disabled]="isEditing"
-                                    placeholder="sandra.app.gdoc" class="input-field-clean monospace">
+                                    placeholder="sandra.app.consola" class="input-field-clean monospace">
                             </div>
                         </div>
                     </div>
                 </div>
 
-                <!-- CONNECTIVITY GRID -->
-                <div class="row-grid-2">
-                    <div class="input-card">
-                        <div class="input-label-row">
-                            <div class="input-label"><i class="fas fa-link"></i> Endpoint / URL de Destino</div>
+                <!-- ENDPOINT PRINCIPAL ORDENADO -->
+                <div class="input-card">
+                    <div class="input-label-row">
+                        <div class="input-label"><i class="fas fa-link"></i> Endpoint / URL de la Aplicación</div>
+                        <div class="endpoint-inline-actions">
+                            <button type="button" class="btn-inline-ping ssl-shortcut"
+                                (click)="activeTab = 'ssl'"
+                                title="Configurar IP en red local y certificado SSL privado para este Endpoint">
+                                <i class="fas fa-network-wired"></i>
+                                {{ hasPrivateSslOrRoute(currentApp) ? (currentApp.private_ip || 'SSL Activo') : 'Dominio Local / SSL' }}
+                            </button>
                             <button type="button" class="btn-inline-ping" *ngIf="isWebUrl(currentApp.external_url)"
                                 (click)="testFormUrl(true)" [disabled]="formUrlStatus === 'checking'">
                                 <i class="fas" [class.fa-satellite-dish]="formUrlStatus !== 'checking'" [class.fa-circle-notch]="formUrlStatus === 'checking'" [class.fa-spin]="formUrlStatus === 'checking'"></i>
                                 Probar
                             </button>
                         </div>
-                        <input type="text" [(ngModel)]="currentApp.external_url" (ngModelChange)="formUrlStatus = 'idle'"
-                            placeholder="https://localhost/consola/" class="input-field-clean">
+                    </div>
+                    <input type="text" [(ngModel)]="currentApp.external_url" (ngModelChange)="onEndpointUrlChange()"
+                        placeholder="https://sandra.app.consola/login" class="input-field-clean monospace">
+                </div>
+
+                <div class="row-grid-2">
+                    <div class="input-card">
+                        <div class="input-label"><i class="fas fa-folder-tree"></i> Contexto de Aplicación (Base Path)</div>
+                        <input type="text" [(ngModel)]="currentApp.base_path" placeholder="Ej: /consola/"
+                            class="input-field-clean monospace">
                     </div>
                     <div class="input-card">
-                        <div class="input-label"><i class="fab fa-git-alt"></i> Repositorio Fuente</div>
+                        <div class="input-label"><i class="fab fa-git-alt"></i> Repositorio Fuente (Opcional)</div>
                         <input type="text" [(ngModel)]="currentApp.repo" placeholder="git@github.com:..."
                             class="input-field-clean">
                     </div>
                 </div>
+            </div>
 
-                <div class="input-card">
-                    <div class="input-label"><i class="fas fa-folder-tree"></i> Contexto de Aplicación (Base Path)</div>
-                    <input type="text" [(ngModel)]="currentApp.base_path" placeholder="Ej: /gdoc/"
-                        class="input-field-clean monospace">
+            <!-- TAB 2: DOMINIO LOCAL & CERTIFICADO SSL PRIVADO -->
+            <div *ngIf="activeTab === 'ssl'" class="fade-in ssl-route-stack">
+                <div class="ssl-info-banner">
+                    <i class="fas fa-route"></i>
+                    <div>
+                        <strong>Enrutamiento DNS Virtual + Reconocimiento SSL Privado (100% Interno)</strong>
+                        <span>Asocia el dominio del Endpoint (ej. <code>sandra.app.consola</code>) a su IP local (ej. <code>192.168.0.12</code>) y autoriza su certificado SSL sin modificar <code>/etc/hosts</code> ni el llavero del SO.</span>
+                    </div>
+                </div>
+
+                <!-- BLOQUE A: ENRUTAMIENTO DOMINIO -> IP LOCAL -->
+                <div class="ssl-block-card">
+                    <div class="ssl-block-header">
+                        <span class="ssl-block-title"><i class="fas fa-network-wired"></i> 1. Mapeo de Dominio a IP en Red Local</span>
+                        <div class="ssl-block-tools">
+                            <button type="button" class="btn-ssl-mini" (click)="syncDomainFromEndpoint()">
+                                <i class="fas fa-magic"></i> Tomar del Endpoint
+                            </button>
+                            <button type="button" class="btn-ssl-mini subtle" *ngIf="currentApp.private_ip" (click)="clearPrivateRoute()">
+                                <i class="fas fa-eraser"></i> Limpiar Ruta
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="ssl-route-grid">
+                        <div class="input-card">
+                            <div class="input-label">Dominio Interno (SNI / Host)</div>
+                            <input type="text" [(ngModel)]="currentApp.private_domain"
+                                [placeholder]="extractEndpointHost(currentApp.external_url) || 'sandra.app.consola'"
+                                class="input-field-clean monospace">
+                        </div>
+                        <div class="route-arrow-col">
+                            <i class="fas fa-arrow-right"></i>
+                        </div>
+                        <div class="input-card">
+                            <div class="input-label">IP Servidor Local</div>
+                            <input type="text" [(ngModel)]="currentApp.private_ip"
+                                placeholder="192.168.0.12"
+                                class="input-field-clean monospace">
+                        </div>
+                        <div class="input-card">
+                            <div class="input-label">Puerto TLS</div>
+                            <input type="number" [(ngModel)]="currentApp.private_port"
+                                placeholder="443"
+                                class="input-field-clean monospace">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- BLOQUE B: CERTIFICADO SSL PRIVADO AUTORIZADO -->
+                <div class="ssl-block-card">
+                    <div class="ssl-block-header">
+                        <span class="ssl-block-title"><i class="fas fa-certificate"></i> 2. Certificado SSL Privado / CA Local</span>
+                        <button type="button" class="btn-ssl-mini subtle" (click)="showRawPemEditor = !showRawPemEditor">
+                            <i class="fas fa-code"></i> {{ showRawPemEditor ? 'Ocultar PEM' : 'Ver / Pegar PEM' }}
+                        </button>
+                    </div>
+
+                    <div class="ssl-onboarding-actions">
+                        <button type="button" class="btn-ssl-source primary" (click)="captureRemoteCertificate()"
+                            [disabled]="isProbingCert">
+                            <i class="fas" [class.fa-satellite-dish]="!isProbingCert" [class.fa-circle-notch]="isProbingCert" [class.fa-spin]="isProbingCert"></i>
+                            <span>{{ isProbingCert ? 'Capturando X.509...' : 'Capturar SSL del Servidor' }}</span>
+                        </button>
+
+                        <button type="button" class="btn-ssl-source" (click)="importLocalCertificateFile()">
+                            <i class="fas fa-file-import"></i>
+                            <span>Importar .PEM / .CRT</span>
+                        </button>
+
+                        <button type="button" class="btn-ssl-source" (click)="toggleServerCertCatalog()"
+                            [disabled]="isLoadingServerCerts">
+                            <i class="fas" [class.fa-cloud-download-alt]="!isLoadingServerCerts" [class.fa-circle-notch]="isLoadingServerCerts" [class.fa-spin]="isLoadingServerCerts"></i>
+                            <span>Catálogo Sandra Server</span>
+                        </button>
+                    </div>
+
+                    <!-- Lista desplegable de certificados desde Sandra Server (/v1/api/certificate/list) -->
+                    <div class="server-cert-catalog fade-in" *ngIf="showServerCertCatalog">
+                        <div class="catalog-head">
+                            <span>Certificados disponibles en el nodo Sandra Server activo:</span>
+                            <button type="button" class="btn-ssl-mini subtle" (click)="showServerCertCatalog = false">Cerrar</button>
+                        </div>
+                        <div class="catalog-items" *ngIf="serverCertCatalog.length > 0; else emptyServerCatalog">
+                            <div class="catalog-row" *ngFor="let item of serverCertCatalog">
+                                <div class="catalog-meta">
+                                    <strong>{{ item.name }}</strong>
+                                    <small>{{ item.subject || item.path }} <span *ngIf="item.expires">· Expira {{ item.expires | slice:0:10 }}</span></small>
+                                </div>
+                                <button type="button" class="btn-ssl-mini" (click)="selectServerCertificate(item)">
+                                    <i class="fas fa-check"></i> Autorizar
+                                </button>
+                            </div>
+                        </div>
+                        <ng-template #emptyServerCatalog>
+                            <div class="catalog-empty">No se encontraron certificados públicos en <code>signature/</code>.</div>
+                        </ng-template>
+                    </div>
+
+                    <!-- Tarjeta Resumen del Certificado Autorizado -->
+                    <div class="authorized-cert-card" *ngIf="currentApp.private_ssl_pin_sha256 || currentApp.private_ssl_pem; else noCertLoaded">
+                        <div class="acc-top">
+                            <div class="acc-badge">
+                                <i class="fas fa-shield-alt"></i> SSL PRIVADO AUTORIZADO
+                            </div>
+                            <div class="acc-btns">
+                                <button type="button" class="btn-ssl-mini" *ngIf="isWebUrl(currentApp.external_url)"
+                                    (click)="testFormUrl(true)" [disabled]="formUrlStatus === 'checking'">
+                                    <i class="fas fa-plug"></i> Probar Enlace SSL
+                                </button>
+                                <button type="button" class="btn-ssl-mini danger" (click)="clearPrivateSsl()">
+                                    <i class="fas fa-trash-alt"></i> Quitar
+                                </button>
+                            </div>
+                        </div>
+                        <div class="acc-grid">
+                            <div>
+                                <span class="acc-lbl">Sujeto / CN</span>
+                                <strong>{{ currentApp.private_ssl_subject || currentApp.private_domain || 'Certificado Local Autorizado' }}</strong>
+                            </div>
+                            <div *ngIf="currentApp.private_ssl_expires">
+                                <span class="acc-lbl">Válido Hasta</span>
+                                <strong>{{ currentApp.private_ssl_expires }}</strong>
+                            </div>
+                            <div class="acc-sha" *ngIf="currentApp.private_ssl_pin_sha256">
+                                <span class="acc-lbl">Pin Criptográfico SHA-256</span>
+                                <code>{{ currentApp.private_ssl_pin_sha256 }}</code>
+                            </div>
+                        </div>
+                    </div>
+
+                    <ng-template #noCertLoaded>
+                        <div class="no-cert-placeholder">
+                            <i class="fas fa-lock-open"></i>
+                            <span>Sin certificado privado específico. Se usará el almacén CA general / política LAN.</span>
+                        </div>
+                    </ng-template>
+
+                    <div class="raw-pem-box fade-in" *ngIf="showRawPemEditor">
+                        <textarea rows="4" [(ngModel)]="currentApp.private_ssl_pem"
+                            placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"
+                            class="pem-textarea-clean"></textarea>
+                    </div>
                 </div>
             </div>
 
@@ -248,7 +414,50 @@
                     </div>
                 </div>
 
-                <div class="col-header" style="margin-top: 25px;">Bóveda de Credenciales</div>
+                <div class="col-header" style="margin-top: 25px;">Aislamiento y Políticas Sandbox</div>
+                <div class="sandbox-policy-box">
+                    <div class="sandbox-mode-pills">
+                        <button type="button" class="sandbox-pill"
+                            [class.active]="(currentApp.sandbox_mode || 'standard') === 'standard'"
+                            (click)="currentApp.sandbox_mode = 'standard'">
+                            <i class="fas fa-shield-alt"></i> Estándar
+                        </button>
+                        <button type="button" class="sandbox-pill strict"
+                            [class.active]="currentApp.sandbox_mode === 'strict'"
+                            (click)="currentApp.sandbox_mode = 'strict'">
+                            <i class="fas fa-lock"></i> Estricto (Whitelist)
+                        </button>
+                        <button type="button" class="sandbox-pill permissive"
+                            [class.active]="currentApp.sandbox_mode === 'permissive'"
+                            (click)="currentApp.sandbox_mode = 'permissive'">
+                            <i class="fas fa-globe"></i> Permisivo (SSO)
+                        </button>
+                    </div>
+
+                    <div class="sandbox-toggles-row">
+                        <label class="sandbox-check">
+                            <input type="checkbox" [(ngModel)]="currentApp.allow_downloads">
+                            <span><i class="fas fa-download"></i> Permitir descargas</span>
+                        </label>
+                        <label class="sandbox-check">
+                            <input type="checkbox" [(ngModel)]="currentApp.allow_popups">
+                            <span><i class="fas fa-external-link-alt"></i> Permitir popups</span>
+                        </label>
+                        <label class="sandbox-check">
+                            <input type="checkbox" [(ngModel)]="currentApp.ephemeral">
+                            <span><i class="fas fa-user-secret"></i> Sesión efímera (purgar al salir)</span>
+                        </label>
+                    </div>
+
+                    <div class="input-card" style="margin-top: 10px;">
+                        <div class="input-label"><i class="fas fa-list-check"></i> Lista blanca de dominios permitidos (opcional)</div>
+                        <input type="text" [(ngModel)]="currentApp.navigation_whitelist"
+                            placeholder="Ej: *.ipsfa.gob.ve, code-epic.com"
+                            class="input-field-clean monospace">
+                    </div>
+                </div>
+
+                <div class="col-header" style="margin-top: 25px;">Bóveda de Credenciales (Cifrada AES-256-GCM)</div>
                 <div class="credentials-vault matte-vault">
                     <div class="vault-body">
                         <div class="vault-field">

@@ -822,6 +822,18 @@ export class AppComponent implements OnInit, DoCheck {
         _original: a,
         is_proxy_required: a.is_proxy_required, // Ensure this property is mapped!
         is_external_browser: a.is_external_browser, // New Free Browser Mode
+        sandbox_mode: a.sandbox_mode || "standard",
+        navigation_whitelist: a.navigation_whitelist || "",
+        allow_downloads: a.allow_downloads !== false,
+        allow_popups: !!a.allow_popups,
+        ephemeral: !!a.ephemeral,
+        private_domain: a.private_domain || "",
+        private_ip: a.private_ip || "",
+        private_port: a.private_port || 443,
+        private_ssl_pem: a.private_ssl_pem || "",
+        private_ssl_pin_sha256: a.private_ssl_pin_sha256 || "",
+        private_ssl_subject: a.private_ssl_subject || "",
+        private_ssl_expires: a.private_ssl_expires || "",
       }));
     } catch (e) {
       console.error("Error loading apps", e);
@@ -1538,10 +1550,22 @@ export class AppComponent implements OnInit, DoCheck {
     // });
 
     const protocolBase = this.getAppProtocolBase();
+    const hasPrivateRouteOrSsl = !!(
+      (appData.private_ip && String(appData.private_ip).trim()) ||
+      (appData.private_ssl_pem && String(appData.private_ssl_pem).trim()) ||
+      (appData.private_ssl_pin_sha256 && String(appData.private_ssl_pin_sha256).trim())
+    );
 
     // Lógica inteligente de URL:
-    // 0. Modo Bypass (pass-through sin modificación)
-    if (appData.is_bypass) {
+    // 0. Modo Bypass (o enrutamiento automático de Dominio Local / SSL Privado 100% interno sin tocar el SO)
+    if (
+      appData.is_bypass ||
+      (hasPrivateRouteOrSsl &&
+        targetUrl &&
+        !appData.is_csrf_sync &&
+        !appData.is_limitless &&
+        !appData.is_proxy_required)
+    ) {
       if (!targetUrl) {
         this.showModal(
           "Error de Configuración",
@@ -1551,7 +1575,6 @@ export class AppComponent implements OnInit, DoCheck {
       }
       const target = encodeURIComponent(targetUrl);
       rawUrl = `${protocolBase}/bypass-proxy/${appId}/?target=${target}`;
-      // console.log(`🚧 [Bypass Nav] Opening ${appData.name} -> ${rawUrl}`);
     }
     // 1. Modo CSRF Sync (auto-sincroniza tokens CSRF)
     else if (appData.is_csrf_sync) {
@@ -1598,25 +1621,44 @@ export class AppComponent implements OnInit, DoCheck {
       const webviewId = `webview-${safeAppId}-${Date.now()}`;
       const appWindow = getCurrentWindow();
 
-      const webview = new Webview(appWindow, webviewId, {
-        url: targetUrl,
-        x: window.innerWidth, // Oculto inicialmente
-        y: window.innerHeight,
-        width: 100,
-        height: 100,
-      });
+      void (async () => {
+        try {
+          await invoke("create_isolated_child_webview", {
+            label: webviewId,
+            appId: String(appId),
+            url: targetUrl,
+            x: window.innerWidth,
+            y: window.innerHeight,
+            width: 100,
+            height: 100,
+          });
+          const isolatedHandle = await Webview.getByLabel(webviewId);
+          if (isolatedHandle) {
+            this.activeNativeWebviews[appData.id.toString()] = isolatedHandle;
+            setTimeout(() => this.syncNativeWebviews(), 1200);
+            return;
+          }
+        } catch (err) {
+          console.warn("[Sandbox] Fallback a Webview JS estándar:", err);
+        }
 
-      webview.once("tauri://created", () => {
-        // console.log(`✅ [Native Webview] Creado exitosamente: ${webviewId}`);
-        this.activeNativeWebviews[appData.id.toString()] = webview;
-        // Espera 1.2 segundos para mostrar el cargador premium y evitar flashes blancos de renderizado
-        setTimeout(() => this.syncNativeWebviews(), 1200);
-      });
+        const webview = new Webview(appWindow, webviewId, {
+          url: targetUrl,
+          x: window.innerWidth,
+          y: window.innerHeight,
+          width: 100,
+          height: 100,
+        });
 
-      webview.once("tauri://error", (e) => {
-        // console.error(`❌ [Native Webview] Error al crear: ${webviewId}`, e);
-        this.showModal("Error", "No se pudo crear el navegador nativo.");
-      });
+        webview.once("tauri://created", () => {
+          this.activeNativeWebviews[appData.id.toString()] = webview;
+          setTimeout(() => this.syncNativeWebviews(), 1200);
+        });
+
+        webview.once("tauri://error", () => {
+          this.showModal("Error", "No se pudo crear el navegador nativo.");
+        });
+      })();
     }
     // 4. Si la App requiere Proxy -> Forzar sandra-app://
     else if (targetUrl && appData.is_proxy_required) {
@@ -1713,6 +1755,32 @@ export class AppComponent implements OnInit, DoCheck {
         });
       },
     );
+
+    await listen<{ level?: string; message?: string }>(
+      "sandbox:notice",
+      (event) => {
+        this.zone.run(() => {
+          const msg = event.payload?.message;
+          if (!msg) return;
+          const lvl =
+            event.payload?.level === "error"
+              ? "error"
+              : event.payload?.level === "warning"
+                ? "warning"
+                : "info";
+          this.snapService.show(msg, undefined, lvl as any, "fa-shield-alt");
+        });
+      },
+    );
+
+    await listen<{ route?: string }>("menu:navigate", (event) => {
+      this.zone.run(() => {
+        const route = event.payload?.route;
+        if (route) {
+          this.handleNavigationRequest(route);
+        }
+      });
+    });
   }
 
   toggleLeftSidebar() {

@@ -4,7 +4,6 @@ use crate::miap_channel::{
 };
 use crate::storage::DbState;
 use futures_util::{SinkExt, StreamExt};
-use native_tls::TlsConnector;
 use reqwest::Client;
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
@@ -18,7 +17,6 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::{
     connect_async_tls_with_config,
     tungstenite::{client::IntoClientRequest, protocol::Message},
-    Connector,
 };
 use urlencoding::encode;
 use zeroize::Zeroizing;
@@ -424,10 +422,8 @@ pub async fn miap_connect_relay(
         db_rec.as_ref().map(|r| r.hash.as_str()).unwrap_or(""),
     );
 
-    let http_client = Client::builder()
-        .danger_accept_invalid_certs(true)
-        .timeout(Duration::from_secs(10))
-        .build()
+    let http_seed_url = format!("{}://{}:{}/", api_scheme.unwrap_or("https"), api_host, primary_api_port);
+    let http_client = crate::tls::build_async_client(None, &http_seed_url, Duration::from_secs(10))
         .map_err(|e| format!("Error inicializando cliente HTTP MIAP: {}", e))?;
 
     // Candidatos de puerto API REST (/v1/api/miap/ticket vive en Enrutador: 443 / 2004, no en 8443)
@@ -475,14 +471,10 @@ pub async fn miap_connect_relay(
         push_unique_port(&mut ws_ports, 2004);
     }
 
-    let mut tls_builder = TlsConnector::builder();
-    tls_builder.danger_accept_invalid_certs(true);
-    tls_builder.min_protocol_version(Some(native_tls::Protocol::Tlsv12));
-    let tls_connector = Connector::NativeTls(
-        tls_builder
-            .build()
-            .map_err(|e| format!("Error TLS MIAP: {}", e))?,
-    );
+    let wss_seed_host = format!("{}:{}", wss_host, primary_wss_port);
+    let tls_connector =
+        crate::tls::build_ws_connector(None, &wss_seed_host)
+            .map_err(|e| format!("Error TLS MIAP: {}", e))?;
 
     let mut connected = None;
     let mut last_ws_err = String::from("No se pudo abrir WebSocket MIAP.");
@@ -871,13 +863,9 @@ pub async fn miap_upload_bucket_bytes(
         })
         .ok_or_else(|| "JWT requerido para subir objeto MIAP".to_string())?;
 
-    let client = reqwest::Client::builder()
-        .danger_accept_invalid_certs(true)
-        .timeout(std::time::Duration::from_secs(60))
-        .build()
-        .map_err(|e| format!("Error cliente HTTP MIAP: {e}"))?;
-
     let url = format!("{scheme}://{host}:{port}/v1/api/miap/filebuckets/{}", encode(bucket_id.trim()));
+    let client = crate::tls::build_async_client(None, &url, std::time::Duration::from_secs(60))
+        .map_err(|e| format!("Error cliente HTTP MIAP: {e}"))?;
     let part = reqwest::multipart::Part::bytes(cipher_bytes)
         .file_name(object_name)
         .mime_str("application/octet-stream")
@@ -946,17 +934,13 @@ pub async fn miap_download_bucket_bytes(
         })
         .ok_or_else(|| "JWT requerido para descargar objeto MIAP".to_string())?;
 
-    let client = reqwest::Client::builder()
-        .danger_accept_invalid_certs(true)
-        .timeout(std::time::Duration::from_secs(60))
-        .build()
-        .map_err(|e| format!("Error cliente HTTP MIAP: {e}"))?;
-
     let url = format!(
         "{scheme}://{host}:{port}/v1/api/miap/dwscdn/{}/{}",
         encode(bucket_id.trim()),
         encode(object_name.trim())
     );
+    let client = crate::tls::build_async_client(None, &url, std::time::Duration::from_secs(60))
+        .map_err(|e| format!("Error cliente HTTP MIAP: {e}"))?;
     let resp = client
         .get(&url)
         .bearer_auth(&effective_jwt)

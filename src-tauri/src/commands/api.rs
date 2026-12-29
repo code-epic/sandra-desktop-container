@@ -1,5 +1,4 @@
 use crate::storage::DbState;
-use reqwest::Client;
 use rusqlite;
 use serde::{Deserialize, Serialize};
 use serde_json;
@@ -64,8 +63,9 @@ pub(crate) fn resolve_connection_hash(
             rusqlite::params![ip, port],
             |row| row.get::<_, Option<String>>(0),
         ) {
-            if !db_hash.trim().is_empty() {
-                return db_hash;
+            let clean_hash = crate::secret_vault::decrypt_field(&db_hash);
+            if !clean_hash.trim().is_empty() {
+                return clean_hash;
             }
         }
     }
@@ -250,10 +250,7 @@ pub async fn api_post_raw_request(
     let url = format!("https://{}:{}/{}", ip, port, clean_ep);
     hash = resolve_connection_hash(&state, &ip, port, &hash);
 
-    let client = Client::builder()
-        .danger_accept_invalid_certs(true)
-        .build()
-        .map_err(|e| format!("Client builder error: {}", e))?;
+    let client = crate::tls::build_async_client(None, &url, std::time::Duration::from_secs(30))?;
 
     let raw_body = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
     let headers = get_auth_headers(&hash, temp_auth_token, &raw_body)?;
@@ -303,10 +300,7 @@ pub async fn api_get_raw_request(
     let url = format!("https://{}:{}/{}", ip, port, clean_ep);
     hash = resolve_connection_hash(&state, &ip, port, &hash);
 
-    let client = Client::builder()
-        .danger_accept_invalid_certs(true)
-        .build()
-        .map_err(|e| format!("Client builder error: {}", e))?;
+    let client = crate::tls::build_async_client(None, &url, std::time::Duration::from_secs(30))?;
 
     let headers = get_auth_headers(&hash, temp_auth_token, "")?;
 
@@ -379,10 +373,7 @@ pub async fn api_post_stream_request(
     let url = format!("https://{}:{}/{}", ip, port, clean_ep);
     hash = resolve_connection_hash(&state, &ip, port, &hash);
 
-    let client = Client::builder()
-        .danger_accept_invalid_certs(true)
-        .build()
-        .map_err(|e| format!("Client builder error: {}", e))?;
+    let client = crate::tls::build_async_client(None, &url, std::time::Duration::from_secs(30))?;
 
     let raw_body = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
     let (encoded_device_context, timestamp, secret) = compute_sandra_security_triplet(&hash)?;

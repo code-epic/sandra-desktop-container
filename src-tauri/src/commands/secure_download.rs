@@ -150,9 +150,7 @@ async fn descargar_y_procesar_archivo<R: Runtime>(
     let url = format!("https://{}:{}/v1/api/dwscdnstream", ip, port);
 
     let final_hash = crate::commands::api::resolve_connection_hash(state, ip, port, hash_ref);
-    let client = reqwest::Client::builder()
-        .danger_accept_invalid_certs(true)
-        .build()
+    let client = crate::tls::build_async_client(None, &url, std::time::Duration::from_secs(120))
         .map_err(|e| format!("Error creando cliente: {}", e))?;
 
     let (encoded_device_context, timestamp, secret) =

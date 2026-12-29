@@ -14,11 +14,13 @@ pub fn proxy_arbitrary_url(
     remote_url: &str,
     base_href: Option<String>,
 ) -> Result<Response<Vec<u8>>, Box<dyn std::error::Error>> {
-    let client = reqwest::blocking::Client::builder()
-        .user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-        .danger_accept_invalid_certs(true)
-        .timeout(std::time::Duration::from_secs(20))
-        .build()?;
+    let client = crate::tls::build_blocking_client(
+        Some(app_handle),
+        remote_url,
+        std::time::Duration::from_secs(20),
+        false,
+        None,
+    )?;
 
     if remote_url.contains("sockjs-node")
         || remote_url.contains("ng-cli-ws")

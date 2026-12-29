@@ -21,7 +21,42 @@ export interface DesktopApp {
   is_csrf_sync?: boolean; // Auto-sync CSRF tokens para Yii2/frameworks
   is_bypass?: boolean; // Bypass total: sin proxy, sin auditoría
   base_path?: string; // SRE context: base path for github apps (ej: /gdoc/)
+  sandbox_mode?: 'standard' | 'strict' | 'permissive' | string;
+  navigation_whitelist?: string;
+  allow_downloads?: boolean;
+  allow_popups?: boolean;
+  ephemeral?: boolean;
+  private_domain?: string;
+  private_ip?: string;
+  private_port?: number;
+  private_ssl_pem?: string;
+  private_ssl_pin_sha256?: string;
+  private_ssl_subject?: string;
+  private_ssl_expires?: string;
   action?: string; // Optional for mapped actions like 'toggleCP'
+}
+
+export interface InspectedCertificateInfo {
+  pem: string;
+  fingerprint_sha256: string;
+  subject: string;
+  issuer: string;
+  expires?: string | null;
+  sans: string[];
+  cert_count: number;
+  source_label: string;
+}
+
+export interface SandraServerCertItem {
+  name: string;
+  path: string;
+  size: number;
+  format: string;
+  last_modified: string;
+  is_key: boolean;
+  subject?: string;
+  issuer?: string;
+  expires?: string;
 }
 
 @Injectable({

@@ -5,7 +5,6 @@ pub mod types;
 use crate::crypto;
 use crate::storage::DbState;
 use futures_util::StreamExt;
-use reqwest::Client;
 use std::fs;
 use std::io::Write;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -44,9 +43,7 @@ pub async fn mailbox_download_attachment(
         ip, port, hash_id, remote_code
     );
     println!("Downloading attachment from: {}", url);
-    let client = Client::builder()
-        .danger_accept_invalid_certs(true)
-        .build()
+    let client = crate::tls::build_async_client(None, &url, std::time::Duration::from_secs(60))
         .map_err(|e| format!("Client builder error: {}", e))?;
 
     // Cabeceras obligatorias Sandra v1/api/*

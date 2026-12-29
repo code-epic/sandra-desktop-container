@@ -27,13 +27,17 @@ pub fn get_active_connection(app_handle: &AppHandle) -> Option<Connection> {
                 ip_address: row.get(2)?,
                 port: row.get(3)?,
                 username: row.get(4)?,
-                password: row.get(5)?,
+                password: crate::secret_vault::decrypt_opt_field(row.get(5).ok()),
                 last_connected: row.get(6)?,
                 wss_host: row.get(7).ok(),
                 wss_port: row.get(8).ok(),
                 is_connected: Some(is_connected),
-                jwt: row.get(10).ok(),
-                hash: row.get(11).ok(),
+                jwt: crate::secret_vault::decrypt_opt_field(row.get(10).ok()),
+                hash: crate::secret_vault::decrypt_opt_field(row.get(11).ok()).or_else(|| {
+                    let name: String = row.get(1).unwrap_or_default();
+                    let user: Option<String> = row.get(4).ok().flatten();
+                    Some(crate::commands::connections::compute_connection_identity_hash(&name, user.as_deref()))
+                }),
             })
         })
         .optional()
@@ -53,13 +57,17 @@ pub fn get_active_connection(app_handle: &AppHandle) -> Option<Connection> {
                     ip_address: row.get(2)?,
                     port: row.get(3)?,
                     username: row.get(4)?,
-                    password: row.get(5)?,
+                    password: crate::secret_vault::decrypt_opt_field(row.get(5).ok()),
                     last_connected: row.get(6)?,
                     wss_host: row.get(7).ok(),
                     wss_port: row.get(8).ok(),
                     is_connected: Some(is_connected),
-                    jwt: row.get(10).ok(),
-                    hash: row.get(11).ok(),
+                    jwt: crate::secret_vault::decrypt_opt_field(row.get(10).ok()),
+                    hash: crate::secret_vault::decrypt_opt_field(row.get(11).ok()).or_else(|| {
+                    let name: String = row.get(1).unwrap_or_default();
+                    let user: Option<String> = row.get(4).ok().flatten();
+                    Some(crate::commands::connections::compute_connection_identity_hash(&name, user.as_deref()))
+                }),
                 })
             })
             .optional()
@@ -113,10 +121,13 @@ pub fn proxy_to_remote(
     println!("🚀 [Proxy] Forwarding to: {}", remote_url);
 
     let method = request.method().clone();
-    let client = reqwest::blocking::Client::builder()
-        .danger_accept_invalid_certs(true)
-        .timeout(std::time::Duration::from_secs(60))
-        .build()?;
+    let client = crate::tls::build_blocking_client(
+        Some(app_handle),
+        &remote_url,
+        std::time::Duration::from_secs(60),
+        false,
+        None,
+    )?;
 
     let mut req_builder = client.request(method.clone(), &remote_url);
     let mut audit_headers = HashMap::new();

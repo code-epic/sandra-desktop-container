@@ -1,13 +1,18 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the main window",
-  "windows": ["main", "splashscreen", "webview-*"],
-  "webviews": ["*"],
+  "description": "Capability principal para ventana Shell y splash (alcance acotado)",
+  "windows": [
+    "main",
+    "splashscreen"
+  ],
+  "webviews": [
+    "main",
+    "splashscreen"
+  ],
   "permissions": [
     "opener:default",
     "dialog:default",
-    "shell:default",
     "fs:default",
     "notification:default",
     "updater:default",

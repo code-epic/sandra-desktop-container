@@ -1,130 +1,129 @@
-<!-- DB Info Modal (View Mode) -->
-<app-modal
-  *ngIf="!showDropConfirmModal && !showExportConfirmModal"
-  title="Estructura de Datos"
-  width="500px"
-  [showConfirm]="false"
-  [showIcon]="false"
-  [showCancel]="false">
+<!-- DB Info Modal (Moderno SDC) -->
+<div class="sdc-modal-overlay z-top" *ngIf="!showDropConfirmModal && !showExportConfirmModal" (click)="closeModal()">
+  <div class="sdc-modal-card sdc-db-card" (click)="$event.stopPropagation()">
+    <button type="button" class="sdc-modal-close" (click)="closeModal()" title="Cerrar">
+      <i class="fas fa-times"></i>
+    </button>
 
-  <div class="db-modal-body">
-
-    <!-- Header de sección -->
-    <div class="db-section-header">
-      <span class="db-section-icon">
-        <i class="fas fa-database"></i>
-      </span>
-      <div>
-        <span class="db-section-title">sdc_secure_core.db</span>
-        <span class="db-section-sub">{{ dbStats?.tables?.length || 0 }} tablas registradas</span>
-      </div>
+    <div class="sdc-modal-orb tone-info">
+      <span class="sdc-orb-ring"></span>
+      <i class="fas fa-database"></i>
     </div>
 
-    <div class="db-divider"></div>
+    <h3 class="sdc-modal-title">Core DB · Estructura de Datos</h3>
+    <p class="sdc-modal-subtitle">
+      Motor local <code>sdc_secure_core.db</code> con esquema e integridad verificable.
+    </p>
 
-    <!-- Árbol de tablas -->
-    <div class="db-tree-container">
-      <ul class="db-table-list">
-        <li *ngFor="let table of dbStats?.tables">
+    <div class="db-summary-pills">
+      <span class="db-pill"><i class="fas fa-table"></i> {{ dbStats?.tables?.length || 0 }} tablas</span>
+      <span class="db-pill" *ngIf="expandedTable"><i class="fas fa-columns"></i> {{ tableColumns.length }} columnas en {{ expandedTable }}</span>
+    </div>
 
-          <div class="db-tree-node" (click)="toggleTable(table)"
-               [class.active]="expandedTable === table">
-            <span class="db-node-icon">
-              <i class="fas" [class.fa-caret-right]="expandedTable !== table"
-                             [class.fa-caret-down]="expandedTable === table"></i>
-            </span>
-            <span class="db-node-table-icon">
-              <i class="fas fa-table"></i>
-            </span>
-            <span class="db-node-name">{{ table }}</span>
-          </div>
-
-          <!-- Columnas expandidas -->
-          <div class="db-tree-children" *ngIf="expandedTable === table">
-            <div class="db-col-loading" *ngIf="tableColumns.length === 0">
-              <i class="fas fa-circle-notch fa-spin"></i> Cargando esquema...
-            </div>
-            <div class="db-col-row" *ngFor="let col of tableColumns">
-              <span class="db-col-name">
-                <i class="fas fa-columns"></i> {{ col.name }}
+    <div class="db-modal-body">
+      <div class="db-tree-container">
+        <ul class="db-table-list">
+          <li *ngFor="let table of dbStats?.tables">
+            <div class="db-tree-node" (click)="toggleTable(table)" [class.active]="expandedTable === table">
+              <span class="db-node-icon">
+                <i class="fas" [class.fa-caret-right]="expandedTable !== table" [class.fa-caret-down]="expandedTable === table"></i>
               </span>
-              <span class="db-col-type">{{ col.type_ }}</span>
+              <span class="db-node-table-icon">
+                <i class="fas fa-table"></i>
+              </span>
+              <span class="db-node-name">{{ table }}</span>
             </div>
-          </div>
 
-        </li>
-      </ul>
+            <div class="db-tree-children" *ngIf="expandedTable === table">
+              <div class="db-col-loading" *ngIf="tableColumns.length === 0">
+                <i class="fas fa-circle-notch fa-spin"></i> Cargando esquema...
+              </div>
+              <div class="db-col-row" *ngFor="let col of tableColumns">
+                <span class="db-col-name">
+                  <i class="fas fa-columns"></i> {{ col.name }}
+                </span>
+                <span class="db-col-type">{{ col.type_ }}</span>
+              </div>
+            </div>
+          </li>
+        </ul>
 
-      <!-- Estado vacío -->
-      <div class="db-empty-state" *ngIf="!dbStats?.tables?.length">
-        <span class="db-empty-icon"><i class="fas fa-database"></i></span>
-        <p>No hay tablas registradas</p>
+        <div class="db-empty-state" *ngIf="!dbStats?.tables?.length">
+          <span class="db-empty-icon"><i class="fas fa-database"></i></span>
+          <p>No hay tablas registradas</p>
+        </div>
       </div>
     </div>
 
-    <div class="db-divider"></div>
-
-    <!-- Acciones -->
-    <div class="db-actions">
-      <button class="db-btn-danger" (click)="requestDropDB()">
-        <i class="fas fa-trash-alt"></i> Eliminar BD
-      </button>
-      <button class="db-btn-primary" (click)="requestExportDB()">
+    <div class="sdc-modal-actions">
+      <button type="button" class="sdc-btn-emerald" (click)="requestExportDB()">
         <i class="fas fa-download"></i> Exportar BD
       </button>
-      <button class="db-btn-ghost" (click)="closeModal()">Cerrar</button>
+      <button type="button" class="sdc-btn-danger" (click)="requestDropDB()">
+        <i class="fas fa-trash-alt"></i> Eliminar BD
+      </button>
+      <button type="button" class="sdc-btn-ghost" (click)="closeModal()">Cerrar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Drop Confirmation Modal (Moderno SDC) -->
+<div class="sdc-modal-overlay z-top" *ngIf="showDropConfirmModal" (click)="!isDroppingDB && cancelDropDB()">
+  <div class="sdc-modal-card" (click)="$event.stopPropagation()">
+    <div class="sdc-modal-orb tone-danger">
+      <span class="sdc-orb-ring"></span>
+      <i class="fas" [class.fa-triangle-exclamation]="!isDroppingDB" [class.fa-circle-notch]="isDroppingDB" [class.fa-spin]="isDroppingDB"></i>
+    </div>
+    <h3 class="sdc-modal-title">Eliminar Base de Datos</h3>
+    <p class="sdc-modal-subtitle">
+      {{ isDroppingDB ? 'Reiniciando Base de Datos...' : '¿Estás seguro de que deseas eliminar toda la base de datos? Esta acción no se puede deshacer.' }}
+    </p>
+    <div class="sdc-modal-actions" *ngIf="!isDroppingDB">
+      <button type="button" class="sdc-btn-danger" (click)="dropDB()">
+        <i class="fas fa-trash-alt"></i> Eliminar
+      </button>
+      <button type="button" class="sdc-btn-ghost" (click)="cancelDropDB()">Cancelar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Export Confirmation Modal (Moderno SDC) -->
+<div class="sdc-modal-overlay z-top" *ngIf="showExportConfirmModal" (click)="exportStep !== 'loading' && cancelExportDB()">
+  <div class="sdc-modal-card" (click)="$event.stopPropagation()">
+    <div class="sdc-modal-orb"
+      [class.tone-info]="exportStep === 'confirm' || exportStep === 'loading'"
+      [class.tone-emerald]="exportStep === 'ready'">
+      <span class="sdc-orb-ring"></span>
+      <i class="fas"
+        [class.fa-database]="exportStep === 'confirm'"
+        [class.fa-circle-notch]="exportStep === 'loading'"
+        [class.fa-spin]="exportStep === 'loading'"
+        [class.fa-circle-check]="exportStep === 'ready'"></i>
     </div>
 
+    <h3 class="sdc-modal-title">Exportar Base de Datos</h3>
+    <p class="sdc-modal-subtitle" *ngIf="exportStep === 'confirm'">
+      ¿Deseas iniciar la generación del respaldo de la base de datos local?
+    </p>
+    <p class="sdc-modal-subtitle" *ngIf="exportStep === 'loading'">
+      Generando archivo de respaldo...
+    </p>
+    <p class="sdc-modal-subtitle" *ngIf="exportStep === 'ready'">
+      ¡Respaldo generado correctamente! Listo para descargar.
+    </p>
+
+    <div class="sdc-modal-actions" *ngIf="exportStep === 'confirm'">
+      <button type="button" class="sdc-btn-emerald" (click)="generateBackup()">
+        <i class="fas fa-play"></i> Iniciar
+      </button>
+      <button type="button" class="sdc-btn-ghost" (click)="cancelExportDB()">Cancelar</button>
+    </div>
+
+    <div class="sdc-modal-actions" *ngIf="exportStep === 'ready'">
+      <button type="button" class="sdc-btn-emerald" (click)="downloadBackup()">
+        <i class="fas fa-download"></i> Descargar Archivo
+      </button>
+      <button type="button" class="sdc-btn-ghost" (click)="cancelExportDB()">Cerrar</button>
+    </div>
   </div>
-</app-modal>
-
-<!-- Drop Confirmation Modal -->
-<app-modal
-  *ngIf="showDropConfirmModal"
-  title="Eliminar Base de Datos"
-  type="error"
-  [isLoading]="isDroppingDB"
-  loadingText="Reiniciando Base de Datos..."
-  message="¿Estás seguro de que deseas eliminar toda la base de datos? Esta acción no se puede deshacer."
-  confirmText="Eliminar"
-  confirmStyle="danger"
-  (confirm)="dropDB()"
-  (cancel)="cancelDropDB()">
-</app-modal>
-
-<!-- Export Confirmation Modal -->
-<app-modal
-  *ngIf="showExportConfirmModal"
-  title="Exportar Base de Datos"
-  [type]="exportStep === 'loading' ? 'loading' : (exportStep === 'ready' ? 'success' : 'info')"
-  [isLoading]="exportStep === 'loading'"
-  loadingText="Generando archivo de respaldo..."
-  [showConfirm]="false"
-  [showCancel]="false"
-  (cancel)="cancelExportDB()">
-
-  <div *ngIf="exportStep === 'confirm'">
-    <p class="modal-message" style="text-align: center;">¿Deseas iniciar la generación del respaldo de la base de datos?</p>
-  </div>
-
-  <div *ngIf="exportStep === 'ready'">
-    <p class="modal-message" style="text-align: center;">¡Respaldo generado correctamente!<br>Listo para descargar.</p>
-  </div>
-
-  <div footer *ngIf="exportStep === 'confirm'" class="modal-actions-group">
-    <button class="btn-modal-cancel" (click)="cancelExportDB()">Cancelar</button>
-    &nbsp;
-    <button class="btn-modal-acept" (click)="generateBackup()">
-      <i class="fas fa-play" style="margin-right: 6px; font-size: 0.9em;"></i> Iniciar
-    </button>
-  </div>
-
-  <div footer *ngIf="exportStep === 'ready'" class="modal-actions-group">
-    <button class="btn-modal-cancel" (click)="cancelExportDB()">Cerrar</button>
-    &nbsp;
-    <button class="btn-modal-acept" (click)="downloadBackup()">
-      <i class="fas fa-download" style="margin-right: 8px;"></i> Descargar Archivo
-    </button>
-  </div>
-
-</app-modal>
+</div>

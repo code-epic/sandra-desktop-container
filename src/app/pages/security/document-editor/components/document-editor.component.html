@@ -1,0 +1,382 @@
+<div
+  class="sdc-word-editor-host"
+  [class.is-doc-mode]="layout.isDocumentMode"
+  [class.is-fullscreen]="isFullscreen">
+
+  <!-- 1. SLIM WORD RIBBON CONTEXTUAL (Sin Layout Shift) -->
+  <app-word-ribbon-toolbar
+    [layout]="layout"
+    [activeFormat]="activeFormat"
+    [canUndo]="historyService.canUndo"
+    [canRedo]="historyService.canRedo"
+    [isFullscreen]="isFullscreen"
+    [isGeneratingPdf]="isGeneratingPdf"
+    (command)="onRibbonCommand($event)"
+    (layoutPatch)="applyLayoutPatch($event)">
+    <ng-content workflow-slot select="[workflow-slot]"></ng-content>
+  </app-word-ribbon-toolbar>
+
+  <!-- Input oculto para carga de imágenes -->
+  <input
+    #imageFileInput
+    type="file"
+    accept="image/png,image/jpeg,image/webp,image/gif"
+    style="display: none;"
+    (change)="onImageFileSelected($event)" />
+
+  <!-- 2. REGLA HORIZONTAL INTERACTIVA EN CM (Con handles de márgenes y sangría 1ª línea) -->
+  <app-doc-ruler
+    *ngIf="layout.isDocumentMode && layout.showRuler && layout.pageSize !== 'fluid'"
+    [sheetWidthPx]="primarySheetWidthPx"
+    [marginLeftPx]="layout.marginLeftPx"
+    [marginRightPx]="layout.marginRightPx"
+    [firstLineIndentPx]="layout.firstLineIndentPx"
+    [zoomPct]="layout.zoomPct"
+    (marginsChange)="onRulerMarginsChange($event)"
+    (guideChange)="rulerGuide = $event">
+  </app-doc-ruler>
+
+  <!-- 3. ESCRITORIO DE PAPEL (PAPER DESK) + LIENZO EDITABLE + CAPA DE OVERLAYS -->
+  <div
+    #deskViewport
+    class="sdc-paper-desk"
+    [class.plain-html-desk]="!layout.isDocumentMode"
+    [class.fluid-doc-desk]="layout.isDocumentMode && layout.pageSize === 'fluid'"
+    (scroll)="onDeskScroll()"
+    (click)="onDeskBackgroundClick($event)"
+    (dragover)="onDragOver($event)"
+    (drop)="onDropFiles($event)">
+
+    <div
+      #overlayStage
+      class="sdc-zoom-stage"
+      [style.zoom]="layout.isDocumentMode ? (layout.zoomPct + '%') : null"
+      [style.width.px]="layout.isDocumentMode && layout.pageSize !== 'fluid' ? maxSheetWidthPx : null"
+      [style.minHeight.px]="layout.isDocumentMode && layout.pageSize !== 'fluid' ? totalStackHeightPx : null">
+
+      <!-- Línea guía vertical punteada durante arrastre de regla -->
+      <div
+        class="sdc-ruler-drag-guide"
+        *ngIf="rulerGuide.active && layout.isDocumentMode"
+        [style.left.px]="rulerGuide.offsetPx">
+        <span class="guide-badge">{{ rulerGuide.label }}</span>
+      </div>
+
+      <!-- ================================================================ -->
+      <!-- CAPA A: BACKDROP DE HOJAS FÍSICAS REALES Y BRECHAS INTERACTIVAS  -->
+      <!-- ================================================================ -->
+      <div
+        class="sdc-sheets-backdrop"
+        *ngIf="layout.isDocumentMode && layout.pageSize !== 'fluid'"
+        [style.height.px]="totalStackHeightPx">
+
+        <ng-container *ngFor="let sheet of sheets; let idx = index; trackBy: trackSheet">
+          <!-- TARJETA FÍSICA DE HOJA (Carta / A4 / Oficio, Vertical / Horizontal) -->
+          <div
+            class="sdc-physical-sheet"
+            [class.collapsed-ws]="layout.collapseWhiteSpace"
+            [style.top.px]="sheet.topOffsetPx"
+            [style.width.px]="sheet.widthPx"
+            [style.height.px]="sheet.heightPx">
+
+            <!-- Cinta Superior de Clasificación de Seguridad -->
+            <div
+              class="sheet-classification-banner top"
+              *ngIf="layout.classification"
+              [attr.data-level]="layout.classification">
+              CLASIFICACIÓN: {{ layout.classification }} · TRAZABILIDAD SANDRA
+            </div>
+
+            <!-- Marcas sutiles de esquina de margen (Crop marks tipo Word moderno) -->
+            <ng-container *ngIf="!layout.collapseWhiteSpace">
+              <span class="margin-crop-mark tl" [style.top.px]="topBodyInsetPx" [style.left.px]="layout.marginLeftPx"></span>
+              <span class="margin-crop-mark tr" [style.top.px]="topBodyInsetPx" [style.right.px]="layout.marginRightPx"></span>
+              <span class="margin-crop-mark bl" [style.bottom.px]="bottomBodyInsetPx" [style.left.px]="layout.marginLeftPx"></span>
+              <span class="margin-crop-mark br" [style.bottom.px]="bottomBodyInsetPx" [style.right.px]="layout.marginRightPx"></span>
+            </ng-container>
+
+            <!-- ZONA DE ENCABEZADO EN CADA HOJA (Doble clic en margen superior para editar in-situ) -->
+            <div
+              class="sheet-header-zone"
+              *ngIf="!layout.collapseWhiteSpace"
+              [class.enabled]="layout.headerEnabled"
+              [class.editing]="editingHeaderFooter === 'header'"
+              [style.paddingLeft.px]="layout.marginLeftPx"
+              [style.paddingRight.px]="layout.marginRightPx"
+              [style.top.px]="layout.classification ? 22 : 6"
+              (dblclick)="activateHeaderFooterEdit('header', $event)"
+              (contextmenu)="onHeaderFooterContextMenu($event, 'header')"
+              title="Doble clic para editar encabezado">
+
+              <ng-container *ngIf="editingHeaderFooter === 'header'; else headerReadView">
+                <div class="hf-edit-box" (click)="$event.stopPropagation()">
+                  <span class="hf-tag">
+                    {{ sheet.isFirstPage && layout.headerFirstPageDifferent ? 'Encabezado 1ª Pág.' : 'Encabezado' }}
+                  </span>
+                  <input
+                    *ngIf="sheet.isFirstPage && layout.headerFirstPageDifferent"
+                    type="text"
+                    class="hf-inline-input"
+                    [(ngModel)]="layout.headerFirstPageText"
+                    (ngModelChange)="onHeaderFooterTextChange()"
+                    (keydown.escape)="closeHeaderFooterEdit()"
+                    (keydown.enter)="closeHeaderFooterEdit()"
+                    placeholder="Encabezado de primera página..." />
+                  <input
+                    *ngIf="!(sheet.isFirstPage && layout.headerFirstPageDifferent)"
+                    type="text"
+                    class="hf-inline-input"
+                    [(ngModel)]="layout.headerText"
+                    (ngModelChange)="onHeaderFooterTextChange()"
+                    (keydown.escape)="closeHeaderFooterEdit()"
+                    (keydown.enter)="closeHeaderFooterEdit()"
+                    placeholder="Escriba el encabezado institucional..." />
+                  <label class="hf-check">
+                    <input
+                      type="checkbox"
+                      [(ngModel)]="layout.headerFirstPageDifferent"
+                      (ngModelChange)="onHeaderFooterTextChange()" />
+                    1ª pág. dif.
+                  </label>
+                  <button type="button" class="hf-done-btn" (click)="closeHeaderFooterEdit()">Listo</button>
+                </div>
+              </ng-container>
+              <ng-template #headerReadView>
+                <span class="hf-rendered-text" *ngIf="layout.headerEnabled">
+                  {{ sheet.isFirstPage && layout.headerFirstPageDifferent ? layout.headerFirstPageText : layout.headerText }}
+                </span>
+                <span class="hf-hover-hint" *ngIf="!layout.headerEnabled">Doble clic para añadir encabezado</span>
+              </ng-template>
+            </div>
+
+            <!-- MARCA DE AGUA REPETIDA EN CADA HOJA -->
+            <div
+              class="sheet-watermark"
+              *ngIf="layout.watermarkText"
+              [class.horizontal]="layout.watermarkAngle === 'horizontal'"
+              [style.opacity]="layout.watermarkOpacity">
+              {{ layout.watermarkText }}
+            </div>
+
+            <!-- ZONA DE PIE DE PÁGINA EN CADA HOJA (Con numeración real Página k de N) -->
+            <div
+              class="sheet-footer-zone"
+              *ngIf="!layout.collapseWhiteSpace"
+              [class.enabled]="layout.footerEnabled || layout.footerShowPageNumbers"
+              [class.editing]="editingHeaderFooter === 'footer'"
+              [style.paddingLeft.px]="layout.marginLeftPx"
+              [style.paddingRight.px]="layout.marginRightPx"
+              [style.bottom.px]="layout.classification ? 22 : 6"
+              (dblclick)="activateHeaderFooterEdit('footer', $event)"
+              (contextmenu)="onHeaderFooterContextMenu($event, 'footer')"
+              title="Doble clic para editar pie de página">
+
+              <ng-container *ngIf="editingHeaderFooter === 'footer'; else footerReadView">
+                <div class="hf-edit-box" (click)="$event.stopPropagation()">
+                  <span class="hf-tag">Pie de página</span>
+                  <input
+                    type="text"
+                    class="hf-inline-input"
+                    [(ngModel)]="layout.footerText"
+                    (ngModelChange)="onHeaderFooterTextChange()"
+                    (keydown.escape)="closeHeaderFooterEdit()"
+                    (keydown.enter)="closeHeaderFooterEdit()"
+                    placeholder="Texto de pie de página..." />
+                  <label class="hf-check">
+                    <input
+                      type="checkbox"
+                      [(ngModel)]="layout.footerShowPageNumbers"
+                      (ngModelChange)="onHeaderFooterTextChange()" />
+                    Numeración
+                  </label>
+                  <button type="button" class="hf-done-btn" (click)="closeHeaderFooterEdit()">Listo</button>
+                </div>
+              </ng-container>
+              <ng-template #footerReadView>
+                <span class="hf-rendered-text">{{ layout.footerEnabled ? layout.footerText : '' }}</span>
+                <span class="hf-page-num" *ngIf="layout.footerShowPageNumbers && layout.footerEnabled">
+                  Página {{ sheet.pageNumber }} de {{ totalPages }}
+                </span>
+                <span class="hf-hover-hint" *ngIf="!layout.footerEnabled">Doble clic para pie de página</span>
+              </ng-template>
+            </div>
+
+            <!-- Cinta Inferior de Clasificación de Seguridad -->
+            <div
+              class="sheet-classification-banner bottom"
+              *ngIf="layout.classification"
+              [attr.data-level]="layout.classification">
+              CLASIFICACIÓN: {{ layout.classification }} · PÁG. {{ sheet.pageNumber }}/{{ totalPages }}
+            </div>
+          </div>
+
+          <!-- BRECHA OCULTA E INTUITIVA ENTRE HOJAS (Hover Reveal "+ Nueva página" + Doble clic colapsar) -->
+          <div
+            class="sdc-page-gap-zone"
+            *ngIf="idx < sheets.length - 1"
+            [class.is-collapsed]="layout.collapseWhiteSpace"
+            [style.top.px]="sheet.topOffsetPx + sheet.heightPx"
+            [style.height.px]="sheetGapPx"
+            [style.width.px]="sheet.widthPx"
+            (dblclick)="toggleCollapseWhiteSpace($event)"
+            [title]="layout.collapseWhiteSpace ? 'Doble clic para mostrar espacio blanco entre páginas' : 'Doble clic para ocultar espacio blanco entre páginas'">
+            <div class="gap-reveal-line">
+              <button
+                type="button"
+                class="gap-add-page-pill"
+                (pointerdown)="$event.preventDefault(); $event.stopPropagation()"
+                (click)="insertPageAtBoundary(sheet.pageNumber, $event)"
+                title="Insertar una página nueva aquí (Ctrl+Enter)">
+                <i class="fas fa-plus"></i> Nueva página
+              </button>
+            </div>
+          </div>
+        </ng-container>
+
+        <!-- REVEAL SUTIL AL PIE DE LA ÚLTIMA HOJA ("+ Nueva página" invisible hasta acercar el cursor) -->
+        <div
+          class="sdc-tail-page-trigger"
+          [style.top.px]="totalStackHeightPx - 6"
+          [style.width.px]="primarySheetWidthPx">
+          <div class="gap-reveal-line">
+            <button
+              type="button"
+              class="gap-add-page-pill"
+              (pointerdown)="$event.preventDefault(); $event.stopPropagation()"
+              (click)="appendNewPageAtEnd($event)"
+              title="Añadir nueva página al final (Ctrl+Enter)">
+              <i class="fas fa-plus"></i> Nueva página <span class="pill-shortcut">Ctrl+↵</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ================================================================ -->
+      <!-- CAPA B: SUPERFICIE EDITABLE ÚNICA Y PERSISTENTE (contenteditable)-->
+      <!-- ================================================================ -->
+      <div
+        #editorRoot
+        contenteditable="true"
+        class="sdc-editable-surface"
+        [class.doc-surface]="layout.isDocumentMode && layout.pageSize !== 'fluid'"
+        [class.fluid-surface]="!layout.isDocumentMode || layout.pageSize === 'fluid'"
+        [class.show-formatting-marks]="layout.showFormattingMarks"
+        [class.dimmed-for-hf]="editingHeaderFooter !== null"
+        [class.cols-2]="layout.isDocumentMode && layout.columns === 2"
+        [class.cols-3]="layout.isDocumentMode && layout.columns === 3"
+        [style.width.px]="layout.isDocumentMode && layout.pageSize !== 'fluid' ? primarySheetWidthPx : null"
+        [style.minHeight.px]="layout.isDocumentMode && layout.pageSize !== 'fluid' ? totalStackHeightPx : null"
+        [style.paddingTop.px]="layout.isDocumentMode && layout.pageSize !== 'fluid' ? topBodyInsetPx : null"
+        [style.paddingBottom.px]="layout.isDocumentMode && layout.pageSize !== 'fluid' ? bottomBodyInsetPx : null"
+        [style.paddingLeft.px]="layout.isDocumentMode && layout.pageSize !== 'fluid' ? layout.marginLeftPx : null"
+        [style.paddingRight.px]="layout.isDocumentMode && layout.pageSize !== 'fluid' ? layout.marginRightPx : null"
+        [style.--sdc-first-indent]="layout.isDocumentMode ? (layout.firstLineIndentPx + 'px') : '0px'"
+        [attr.placeholder]="placeholder"
+        (input)="onSurfaceInput()"
+        (keydown)="onSurfaceKeydown($event)"
+        (keyup)="onSelectionActivity()"
+        (mouseup)="onSurfaceMouseUp($event)"
+        (click)="onSurfaceClick($event)"
+        (dblclick)="onSurfaceDblClick($event)"
+        (contextmenu)="onSurfaceContextMenu($event)"
+        (paste)="onSurfacePaste($event)"
+        (blur)="onSurfaceBlur()">
+      </div>
+
+      <!-- ================================================================ -->
+      <!-- CAPA C: OVERLAY INTERACTIVO DE IMÁGENES (8 HANDLES + CROP + WRAP)-->
+      <!-- ================================================================ -->
+      <app-image-transform-overlay
+        #imageOverlay
+        [targetFigure]="selectedFigure"
+        [stageElement]="overlayStage"
+        [editorElement]="editorRoot"
+        [sheetWidthPx]="primarySheetWidthPx"
+        [marginLeftPx]="layout.marginLeftPx"
+        [marginRightPx]="layout.marginRightPx"
+        [zoomPct]="layout.isDocumentMode ? layout.zoomPct : 100"
+        (mutated)="onImageOverlayMutated()"
+        (wrapChanged)="onImageWrapChanged($event)"
+        (deleteFigure)="removeSelectedFigure()">
+      </app-image-transform-overlay>
+    </div>
+  </div>
+
+  <!-- 4. BARRA DE ESTADO INFERIOR ESTILO MICROSOFT WORD MODERNO -->
+  <div class="sdc-word-statusbar" *ngIf="layout.isDocumentMode">
+    <div class="sb-left">
+      <div class="sb-page-jump-wrap">
+        <button
+          type="button"
+          class="sb-btn"
+          (click)="pageJumpOpen = !pageJumpOpen; $event.stopPropagation()"
+          title="Ir a página...">
+          <i class="fas fa-file-alt"></i>
+          <span>Página {{ currentPage }} de {{ totalPages }}</span>
+        </button>
+        <div class="sb-page-popover" *ngIf="pageJumpOpen" (click)="$event.stopPropagation()">
+          <div class="sb-pop-title">Ir a página</div>
+          <div class="sb-page-pills">
+            <button
+              type="button"
+              *ngFor="let s of sheets"
+              [class.current]="s.pageNumber === currentPage"
+              (click)="scrollToPage(s.pageNumber); pageJumpOpen = false">
+              {{ s.pageNumber }}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <span class="sb-sep"></span>
+      <span class="sb-stat">{{ wordCount }} palabras</span>
+      <span class="sb-sep"></span>
+      <span class="sb-stat" *ngIf="layout.classification">
+        <i class="fas fa-shield-alt" style="color:#b91c1c"></i> {{ layout.classification }}
+      </span>
+    </div>
+
+    <div class="sb-right">
+      <button
+        type="button"
+        class="sb-btn"
+        [class.active]="layout.showFormattingMarks"
+        (click)="applyLayoutPatch({ showFormattingMarks: !layout.showFormattingMarks })"
+        title="Mostrar marcas de formato (¶)">
+        ¶
+      </button>
+      <button
+        type="button"
+        class="sb-btn"
+        [class.active]="layout.collapseWhiteSpace"
+        (click)="applyLayoutPatch({ collapseWhiteSpace: !layout.collapseWhiteSpace })"
+        title="Colapsar / Mostrar espacio blanco entre páginas">
+        <i class="fas fa-compress-alt"></i>
+      </button>
+      <span class="sb-sep"></span>
+      <button type="button" class="sb-zoom-btn" (click)="adjustZoom(-10)" title="Alejar">−</button>
+      <input
+        type="range"
+        class="sb-zoom-slider"
+        min="50"
+        max="200"
+        step="10"
+        [ngModel]="layout.zoomPct"
+        (ngModelChange)="applyLayoutPatch({ zoomPct: +$event })" />
+      <button type="button" class="sb-zoom-btn" (click)="adjustZoom(10)" title="Acercar">+</button>
+      <button type="button" class="sb-btn zoom-pct" (click)="applyLayoutPatch({ zoomPct: 100 })" title="Restablecer zoom a 100%">
+        {{ layout.zoomPct }}%
+      </button>
+    </div>
+  </div>
+
+  <!-- 5. MENÚ CONTEXTUAL INTELIGENTE + FLOATING MINI-TOOLBAR -->
+  <app-smart-context-menu
+    [menu]="ctxMenu"
+    [miniToolbar]="miniToolbar"
+    [activeFormat]="activeFormat"
+    [isDocumentMode]="layout.isDocumentMode"
+    (action)="onContextAction($event)"
+    (closed)="closeFloatingMenus()">
+  </app-smart-context-menu>
+</div>

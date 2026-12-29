@@ -356,11 +356,15 @@ pub fn init_tables(conn: &Connection) -> Result<(), String> {
             password_format_regex TEXT,
             reporting_level TEXT,
             audit_level TEXT,
-            cache_enabled BOOLEAN DEFAULT 1
+            cache_enabled BOOLEAN DEFAULT 1,
+            custom_ca_pem TEXT,
+            allow_lan_self_signed BOOLEAN DEFAULT 1
         )",
         [],
     )
     .map_err(|e| e.to_string())?;
+    let _ = conn.execute("ALTER TABLE security_config ADD COLUMN custom_ca_pem TEXT", []);
+    let _ = conn.execute("ALTER TABLE security_config ADD COLUMN allow_lan_self_signed BOOLEAN DEFAULT 1", []);
 
     // Security Proxy Routes Table
     conn.execute(
@@ -497,6 +501,71 @@ pub fn init_tables(conn: &Connection) -> Result<(), String> {
         [],
     )
     .map_err(|e| e.to_string())?;
+
+    // Bitácora de auditoría del sandbox (append-only, secretos redactados)
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS sandbox_audit_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            category TEXT NOT NULL,
+            action TEXT NOT NULL,
+            target TEXT NOT NULL,
+            decision TEXT NOT NULL,
+            details TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )",
+        [],
+    )
+    .map_err(|e| e.to_string())?;
+    let _ = conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_sandbox_audit_ts ON sandbox_audit_log(created_at DESC)",
+        [],
+    );
+
+    // Políticas de sandbox por aplicación (heredan valores por defecto si no existen)
+    let _ = conn.execute("ALTER TABLE desktop_apps ADD COLUMN sandbox_mode TEXT DEFAULT 'standard'", []);
+    let _ = conn.execute("ALTER TABLE desktop_apps ADD COLUMN navigation_whitelist TEXT", []);
+    let _ = conn.execute("ALTER TABLE desktop_apps ADD COLUMN allow_downloads BOOLEAN DEFAULT 1", []);
+    let _ = conn.execute("ALTER TABLE desktop_apps ADD COLUMN allow_popups BOOLEAN DEFAULT 0", []);
+    let _ = conn.execute("ALTER TABLE desktop_apps ADD COLUMN ephemeral BOOLEAN DEFAULT 0", []);
+
+    // Enrutamiento de dominio privado (DNS virtual interno) y certificado SSL autorizado por SandraApp
+    let _ = conn.execute("ALTER TABLE desktop_apps ADD COLUMN private_domain TEXT", []);
+    let _ = conn.execute("ALTER TABLE desktop_apps ADD COLUMN private_ip TEXT", []);
+    let _ = conn.execute("ALTER TABLE desktop_apps ADD COLUMN private_port INTEGER DEFAULT 443", []);
+    let _ = conn.execute("ALTER TABLE desktop_apps ADD COLUMN private_ssl_pem TEXT", []);
+    let _ = conn.execute("ALTER TABLE desktop_apps ADD COLUMN private_ssl_pin_sha256 TEXT", []);
+    let _ = conn.execute("ALTER TABLE desktop_apps ADD COLUMN private_ssl_subject TEXT", []);
+    let _ = conn.execute("ALTER TABLE desktop_apps ADD COLUMN private_ssl_expires TEXT", []);
+
+    // Reparación idempotente única: asegura que filas previas con DEFAULT 0 en allow_downloads / allow_lan_self_signed
+    // conserven todas las capacidades existentes (descargas habilitadas y LAN autofirmado permitido sin CA corporativa).
+    let fix_applied: bool = conn
+        .query_row(
+            "SELECT 1 FROM sync_metadata WHERE key = 'sandbox_defaults_fix_v1'",
+            [],
+            |_| Ok(true),
+        )
+        .unwrap_or(false);
+    if !fix_applied {
+        let _ = conn.execute(
+            "UPDATE desktop_apps SET allow_downloads = 1
+             WHERE COALESCE(allow_downloads, 0) = 0
+               AND COALESCE(sandbox_mode, 'standard') = 'standard'
+               AND (navigation_whitelist IS NULL OR TRIM(navigation_whitelist) = '')
+               AND COALESCE(allow_popups, 0) = 0
+               AND COALESCE(ephemeral, 0) = 0",
+            [],
+        );
+        let _ = conn.execute(
+            "UPDATE security_config SET allow_lan_self_signed = 1
+             WHERE custom_ca_pem IS NULL OR TRIM(custom_ca_pem) = ''",
+            [],
+        );
+        let _ = conn.execute(
+            "INSERT OR REPLACE INTO sync_metadata (key, value) VALUES ('sandbox_defaults_fix_v1', '1')",
+            [],
+        );
+    }
 
     Ok(())
 }

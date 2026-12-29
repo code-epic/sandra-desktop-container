@@ -332,150 +332,74 @@
 
 
 
-                <!-- Rich Text Toolbar -->
-                <div class="rich-editor-toolbar" style="margin-top: -10px;">
-                    <div class="toolbar-group fluid-group">
-                        <div class="combo-wrapper-v24 font-combo">
-                            <i class="fas fa-font"></i>
-                            <select class="modern-select-v24"
-                                (change)="formatDoc('fontName', $any($event.target).value)">
-                                <option value="Arial">Arial</option>
-                                <option value="Inter">Inter</option>
-                                <option value="Courier New">Monospace</option>
-                                <option value="Georgia">Serif</option>
-                                <option value="Verdana">Verdana</option>
-                            </select>
-                        </div>
-                        <div class="combo-wrapper-v24 size-combo">
-                            <i class="fas fa-text-height"></i>
-                            <select class="modern-select-v24"
-                                (change)="formatDoc('fontSize', $any($event.target).value); $any($event.target).value = ''">
-                                <option value="" disabled selected></option>
-                                <option value="1">Muy Pequeño</option>
-                                <option value="2">Pequeño</option>
-                                <option value="3" selected>Norm.</option>
-                                <option value="4">Grande</option>
-                                <option value="5">Extra Grande</option>
-                                <option value="6">Título 2</option>
-                                <option value="7">Título 1</option>
-                            </select>
-                        </div>
-                    </div>
-                    <div class="toolbar-divider"></div>
-                    <div class="toolbar-group fluid-group">
-                        <button class="tool-btn" (click)="formatDoc('bold')" title="Negrita"><i
-                                class="fas fa-bold"></i></button>
-                        <button class="tool-btn" (click)="formatDoc('italic')" title="Cursiva"><i
-                                class="fas fa-italic"></i></button>
-                        <button class="tool-btn" (click)="formatDoc('underline')" title="Subrayado"><i
-                                class="fas fa-underline"></i></button>
-                    </div>
-                    <div class="toolbar-divider hide-on-small"></div>
-
-                    <!-- COMPACT ALIGNMENT DROPDOWN -->
-                    <div class="toolbar-group">
-                        <div class="combo-wrapper-v24 alignment-combo">
-                            <i class="fas fa-align-left"></i>
-                            <select class="modern-select-v24"
-                                (change)="formatDoc($any($event.target).value); $any($event.target).value = ''">
-                                <option value="" disabled selected></option>
-                                <option value="justifyLeft">Izquierda</option>
-                                <option value="justifyCenter">Centrar</option>
-                                <option value="justifyRight">Derecha</option>
-                                <option value="justifyFull">Justificar</option>
-                            </select>
+                <!-- Rich Text & Word-Grade Document Editor Shell -->
+                <div #editorShell class="compose-editor-shell" [class.is-fullscreen]="isBodyFullscreen">
+                    <!-- WORKFLOW CONTEXT MINI-CARD (ULTRA-MINIMAL) -->
+                    <div class="workflow-mini-card fade-in" *ngIf="replyingToMessage && parsedContent?.workflow && !isBodyFullscreen">
+                        <div class="mini-card-body" style="padding-left: 10px;">
+                            <div class="mini-snippet" style="-webkit-line-clamp: 2; opacity: 0.8; font-style: italic;">
+                                "{{ getMessageSnippet(replyingToMessage.content) }}"
+                            </div>
                         </div>
                     </div>
 
-
-
-                    <!-- COMPACT LIST DROPDOWN -->
-                    <div class="toolbar-group">
-                        <div class="combo-wrapper-v24 list-combo">
-                            <i class="fas fa-list-ul"></i>
-                            <select class="modern-select-v24"
-                                (change)="formatDoc($any($event.target).value); $any($event.target).value = ''">
-                                <option value="" disabled selected></option>
-                                <option value="insertUnorderedList">Viñetas</option>
-                                <option value="insertOrderedList">Numeración</option>
-                            </select>
-                        </div>
-                    </div>
-
-                    <div class="toolbar-divider"></div>
-
-                    <!-- TEMPLATE SELECTOR -->
-                    <div class="toolbar-group fluid-group">
-                        <div class="combo-wrapper-v24 template-combo-v24">
-                            <i class="fas fa-file-invoice"></i>
-                            <select class="modern-select-v24"
-                                (change)="applyTemplate($any($event.target).value); $any($event.target).value = ''">
-                                <option value="" disabled selected>Esquemas / Plantillas</option>
-                                <option value="PUNTO_CUENTA">PUNTO DE CUENTA</option>
-                                <option value="MEMO">MEMORÁNDUM</option>
-                                <option value="RADIOGRAMA">RADIOGRAMA</option>
-                                <option value="COMUNICADO">COMUNICADO</option>
-                                <option value="REUNION">ACTA DE REUNIÓN</option>
-                                <option value="CAMPAÑA">PLAN DE CAMPAÑA</option>
-                            </select>
-                        </div>
-
-                        <!-- WORKFLOW SELECTOR -->
-                        <div class="combo-wrapper-v24 template-combo-v24 ml-2"
-                            *ngIf="!selectedMessage || (selectedMessage && !parsedContent?.workflow)">
-                            <i class="fas fa-project-diagram"></i>
-                            <select class="modern-select-v24" [(ngModel)]="nuevoWorkflowTipo"
-                                title="Definir tipo de Hilo Conversacional">
-                                <option value="">Sin Seguimiento</option>
-                                <option value="Soporte">Soporte Técnico</option>
-                                <option value="Seguimiento">Seguimiento de Tarea</option>
-                                <option value="Autorización">Flujo de Autorización</option>
-                            </select>
-                        </div>
-
-                        <div class="toolbar-divider"></div>
-                        <button class="tool-btn print-btn" (click)="printCurrentTemplate()"
-                            title="Imprimir / Exportar PDF">
-                            <i class="fas fa-print"></i>
+                    <!-- Selector de formato del cuerpo (oculto al ampliar al contenedor completo) -->
+                    <div class="compose-mode-bar" *ngIf="!isBodyFullscreen">
+                        <span class="mode-bar-label"><i class="fas fa-layer-group"></i> Formato</span>
+                        <button type="button" class="mode-chip" [class.active]="editorMode === 'html' && !isDocumentMode" (click)="setEditorMode('html')">HTML</button>
+                        <button type="button" class="mode-chip doc-chip" [class.active]="editorMode === 'html' && isDocumentMode" (click)="setDocumentMode(true)">
+                            <i class="fas fa-file-word"></i> Documento
                         </button>
+                        <button type="button" class="mode-chip" [class.active]="editorMode === 'md'" (click)="setEditorMode('md')">Markdown</button>
+                        <button type="button" class="mode-chip" [class.active]="editorMode === 'json'" (click)="setEditorMode('json')">JSON</button>
+                        <button type="button" class="mode-chip" [class.active]="editorMode === 'code'" (click)="setEditorMode('code')">Código</button>
+                        <span class="mode-bar-hint" *ngIf="editorMode !== 'html'">Pegue o escriba el contenido; se convertirá a HTML seguro al enviar.</span>
                     </div>
-                </div>
 
-                <!-- WORKFLOW CONTEXT MINI-CARD (ULTRA-MINIMAL) -->
-                <div class="workflow-mini-card fade-in" *ngIf="replyingToMessage && parsedContent?.workflow">
-                    <div class="mini-card-body" style="padding-left: 10px;">
-                        <div class="mini-snippet" style="-webkit-line-clamp: 2; opacity: 0.8; font-style: italic;">
-                            "{{ getMessageSnippet(replyingToMessage.content) }}"
+                    <!-- Motor Modular Word-Grade (Unifica HTML estándar y Modo Documento sin pérdida de estado) -->
+                    <app-document-editor
+                        *ngIf="editorMode === 'html'"
+                        [contentHtml]="editorContent"
+                        [layout]="docLayout"
+                        [isFullscreen]="isBodyFullscreen"
+                        [isGeneratingPdf]="isGeneratingPdf"
+                        [authorName]="authorProfile?.nombre || currentAuthorName"
+                        [authorRole]="authorProfile?.cargo || 'Funcionario'"
+                        [placeholder]="isDocumentMode ? 'Redacte el documento oficial aquí (Ctrl+Enter o /pagina para nueva hoja)...' : 'Escriba el detalle del requerimiento aquí...'"
+                        (contentHtmlChange)="onEditorInput($event)"
+                        (statsChange)="onDocStatsChange($event)"
+                        (layoutChange)="onDocLayoutChange($event)"
+                        (fullscreenChange)="toggleBodyFullscreen($event)"
+                        (templateRequested)="applyTemplate($event)"
+                        (pdfRequested)="printCurrentTemplate($event)"
+                        (rawPasteDetected)="onRawPasteDetected($event)">
+
+                        <!-- Selector de Workflow proyectado en modo correo compacto -->
+                        <div workflow-slot class="toolbar-group fluid-group"
+                            *ngIf="!isBodyFullscreen && !isDocumentMode && (!selectedMessage || (selectedMessage && !parsedContent?.workflow))">
+                            <div class="combo-wrapper-v24 template-combo-v24">
+                                <i class="fas fa-project-diagram"></i>
+                                <select class="modern-select-v24" [(ngModel)]="nuevoWorkflowTipo"
+                                    title="Definir tipo de Hilo Conversacional">
+                                    <option value="">Sin Seguimiento</option>
+                                    <option value="Soporte">Soporte Técnico</option>
+                                    <option value="Seguimiento">Seguimiento de Tarea</option>
+                                    <option value="Autorización">Flujo de Autorización</option>
+                                </select>
+                            </div>
+                        </div>
+                    </app-document-editor>
+
+                    <!-- Editor fuente (Markdown / JSON / Código) con vista previa -->
+                    <div class="compose-body-editor format-editor-wrap" *ngIf="editorMode !== 'html'">
+                        <textarea class="format-source-input" [(ngModel)]="formatSource" (ngModelChange)="onFormatSourceInput()"
+                            spellcheck="false" [placeholder]="editorMode === 'md' ? '# Título&#10;Escriba Markdown...' : (editorMode === 'json' ? '{ &quot;clave&quot;: &quot;valor&quot; }' : 'Escriba el bloque de código...')"></textarea>
+                        <div class="format-preview" *ngIf="formatSource">
+                            <div class="format-preview-label"><i class="fas fa-eye"></i> Vista previa</div>
+                            <div class="format-preview-body" [innerHTML]="getFormatPreviewTrusted()"></div>
                         </div>
                     </div>
-                </div>
-                <!-- Selector de formato del cuerpo -->
-                <div class="compose-mode-bar">
-                    <span class="mode-bar-label"><i class="fas fa-layer-group"></i> Formato</span>
-                    <button type="button" class="mode-chip" [class.active]="editorMode === 'html'" (click)="setEditorMode('html')">HTML</button>
-                    <button type="button" class="mode-chip" [class.active]="editorMode === 'md'" (click)="setEditorMode('md')">Markdown</button>
-                    <button type="button" class="mode-chip" [class.active]="editorMode === 'json'" (click)="setEditorMode('json')">JSON</button>
-                    <button type="button" class="mode-chip" [class.active]="editorMode === 'code'" (click)="setEditorMode('code')">Código</button>
-                    <span class="mode-bar-hint" *ngIf="editorMode !== 'html'">Pegue o escriba el contenido; se convertirá a HTML seguro al enviar.</span>
-                </div>
-
-                <!-- Contenteditable Editor -->
-                <div class="compose-body-editor" *ngIf="editorMode === 'html'">
-                    <div #editor contenteditable="true" class="rich-textarea" (input)="onEditorInput(editor.innerHTML)"
-                        (paste)="onComposePaste($event)"
-                        [innerHTML]="editorInitialContent" placeholder="Escriba el detalle del reporte aquí...">
-                    </div>
-                </div>
-
-                <!-- Editor fuente (Markdown / JSON / Código) con vista previa -->
-                <div class="compose-body-editor format-editor-wrap" *ngIf="editorMode !== 'html'">
-                    <textarea class="format-source-input" [(ngModel)]="formatSource" (ngModelChange)="onFormatSourceInput()"
-                        spellcheck="false" [placeholder]="editorMode === 'md' ? '# Título&#10;Escriba Markdown...' : (editorMode === 'json' ? '{ &quot;clave&quot;: &quot;valor&quot; }' : 'Escriba el bloque de código...')"></textarea>
-                    <div class="format-preview" *ngIf="formatSource">
-                        <div class="format-preview-label"><i class="fas fa-eye"></i> Vista previa</div>
-                        <div class="format-preview-body" [innerHTML]="getFormatPreviewTrusted()"></div>
-                    </div>
-                </div>
+                </div><!-- /compose-editor-shell -->
 
                 <!-- Panel de validación pre-envío -->
                 <div class="validation-panel" *ngIf="showValidationPanel && hasValidationIssues">
@@ -692,7 +616,15 @@
                             </div>
                             
                             <div class="forum-card-body" *ngIf="isBaseNodeExpanded || !(parsedContent?.hilos?.length > 0)">
-                                <div class="f-content" [innerHTML]="renderMessageBody()"></div>
+                                <div class="f-content">
+                                    <app-document-reader-view
+                                        [rawHtml]="getMessageRawBody()"
+                                        [bodyFormat]="mailBodyFormat"
+                                        [bodySource]="mailBodySource"
+                                        [explicitDocLayout]="getMessageDocLayout()"
+                                        (exportPdf)="printCurrentTemplate({ mode: 'preview', html: $event.html, layout: $event.layout })">
+                                    </app-document-reader-view>
+                                </div>
 
                                 <!-- ATTACHMENTS FOR BASE NODE -->
                                 <ng-container
@@ -752,7 +684,12 @@
                                     </div>
                                 </div>
                                 <div class="forum-card-body">
-                                    <div class="f-content" [innerHTML]="getSafeHtml(hilo.cuerpo)"></div>
+                                    <div class="f-content">
+                                        <app-document-reader-view
+                                            [rawHtml]="hilo.cuerpo"
+                                            (exportPdf)="printCurrentTemplate({ mode: 'preview', html: $event.html, layout: $event.layout })">
+                                        </app-document-reader-view>
+                                    </div>
                                 </div>
                             </div>
                         </ng-container>
@@ -910,13 +847,19 @@
                         <!-- Unified Content Area: JSON or Text -->
                         <div class="content-explorer-stage">
 
-                            <!-- Case A: Clean Mail Render (V23/V22) -->
+                            <!-- Case A: Clean Mail Render (V23/V22 + Word-Grade Document Reader) -->
                             <div *ngIf="parsedContent?.message_envelope?.body || parsedContent?.payload?.body_content"
                                 class="msg-content-html fade-in">
                                 <div class="msg-body-format-tag" [ngClass]="mailBodyFormat" *ngIf="mailBodyFormat !== 'html'">
                                     <i class="fas fa-layer-group"></i> Cuerpo renderizado desde {{ mailBodyFormat.toUpperCase() }}
                                 </div>
-                                <div [innerHTML]="renderMessageBody()"></div>
+                                <app-document-reader-view
+                                    [rawHtml]="getMessageRawBody()"
+                                    [bodyFormat]="mailBodyFormat"
+                                    [bodySource]="mailBodySource"
+                                    [explicitDocLayout]="getMessageDocLayout()"
+                                    (exportPdf)="printCurrentTemplate({ mode: 'preview', html: $event.html, layout: $event.layout })">
+                                </app-document-reader-view>
                             </div>
 
                             <!-- Case B: Structured JSON Explorer (Fallback for config/metadata JSON) -->

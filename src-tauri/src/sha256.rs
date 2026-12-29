@@ -54,13 +54,13 @@ impl Sha256Service {
                 .map_err(|e| format!("Error al serializar contexto: {}", e))?,
         };
 
-        // La clave debe ser de 32 bytes para AES-256
-        let mut key_bytes = [0u8; 32];
+        // La clave debe ser de 32 bytes para AES-256 (envuelta en Zeroizing para limpieza automática en Drop)
+        let mut key_bytes = zeroize::Zeroizing::new([0u8; 32]);
         let secret_bytes = secret_key.as_bytes();
         let len = secret_bytes.len().min(32);
         key_bytes[..len].copy_from_slice(&secret_bytes[..len]);
 
-        let key = Key::<Aes256Gcm>::from_slice(&key_bytes);
+        let key = Key::<Aes256Gcm>::from_slice(&*key_bytes);
         let cipher = Aes256Gcm::new(key);
 
         // Generar IV de 12 bytes

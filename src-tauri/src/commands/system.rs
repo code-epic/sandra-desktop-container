@@ -11,10 +11,15 @@ pub async fn get_network_info() -> Result<Vec<String>, String> {
     }
 
     // IP Pública
-    let client = reqwest::Client::new();
-    if let Ok(response) = client.get("https://api.ipify.org").send().await {
-        if let Ok(ip_pub) = response.text().await {
-            info.push(format!("Public: {}", ip_pub));
+    if let Ok(client) = crate::tls::build_async_client(
+        None,
+        "https://api.ipify.org",
+        std::time::Duration::from_secs(4),
+    ) {
+        if let Ok(response) = client.get("https://api.ipify.org").send().await {
+            if let Ok(ip_pub) = response.text().await {
+                info.push(format!("Public: {}", ip_pub));
+            }
         }
     }
 
@@ -259,10 +264,7 @@ pub async fn run_network_diagnostics(target_url: String) -> Result<DiagnosticRep
     // 4. HTTP Handshake
     if tcp_connected {
         let http_start = Instant::now();
-        let client_res = reqwest::Client::builder()
-            .timeout(Duration::from_secs(6))
-            .danger_accept_invalid_certs(true)
-            .build();
+        let client_res = crate::tls::build_async_client(None, &target_url, Duration::from_secs(6));
 
         match client_res {
             Ok(client) => {
@@ -332,10 +334,16 @@ pub async fn run_network_diagnostics(target_url: String) -> Result<DiagnosticRep
     })
 }
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, Clone)]
 pub struct BuildInfo {
     pub version: String,
     pub build_timestamp: u64,
+    pub git_hash: String,
+    pub rustc_version: String,
+    pub target_triple: String,
+    pub build_profile: String,
+    pub tauri_version: String,
+    pub fingerprint_sha256: String,
 }
 
 #[tauri::command]
@@ -343,8 +351,37 @@ pub fn get_build_info() -> BuildInfo {
     let version = env!("CARGO_PKG_VERSION").to_string();
     let timestamp_str = env!("BUILD_TIMESTAMP");
     let build_timestamp = timestamp_str.parse::<u64>().unwrap_or(0);
+    let git_hash = option_env!("BUILD_GIT_HASH")
+        .unwrap_or("standalone")
+        .to_string();
+    let rustc_version = option_env!("BUILD_RUSTC_VERSION")
+        .unwrap_or("rustc")
+        .to_string();
+    let target_triple = option_env!("BUILD_TARGET_TRIPLE")
+        .unwrap_or(std::env::consts::ARCH)
+        .to_string();
+    let build_profile = option_env!("BUILD_PROFILE")
+        .unwrap_or(if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        })
+        .to_string();
+    let tauri_version = tauri::VERSION.to_string();
+    let raw_fp = format!(
+        "sdc:{}:{}:{}:{}:{}:{}",
+        version, build_timestamp, git_hash, target_triple, build_profile, tauri_version
+    );
+    let fingerprint_sha256 = crate::sha256::Sha256Service::hash(&raw_fp);
+
     BuildInfo {
         version,
         build_timestamp,
+        git_hash,
+        rustc_version,
+        target_triple,
+        build_profile,
+        tauri_version,
+        fingerprint_sha256,
     }
 }

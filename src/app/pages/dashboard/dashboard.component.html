@@ -41,15 +41,6 @@
                 </span>
             </div>
 
-            <div class="stat-chip chip-db clickable" (click)="onDbClick.emit()" title="Core Database">
-                <span class="chip-icon"><i class="fas fa-database"></i></span>
-                <span class="chip-body">
-                    <span class="chip-label">Core DB</span>
-                    <span class="chip-value" *ngIf="dbStats">{{ formatBytes(dbStats.size_bytes) }}</span>
-                    <span class="chip-value chip-empty" *ngIf="!dbStats">—</span>
-                </span>
-            </div>
-
             <div class="stat-chip chip-scan clickable" *ngIf="webAppsCount > 0"
                 (click)="scanAppsAvailability()" title="Escanear disponibilidad de rutas">
                 <span class="chip-icon">

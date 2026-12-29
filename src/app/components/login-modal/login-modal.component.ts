@@ -506,7 +506,7 @@ export class LoginModalComponent implements OnInit, OnDestroy {
         // y solicitar que marque el control de verificación para enviar el objeto modelo completo.
         if (!this.activeChallengeModel) {
           this.pendingBiometricCredentials = matchedCredentials;
-          this.faceScanStatus = "Identidad confirmada. Complete el reto de seguridad inferior.";
+          this.faceScanStatus = "Rostro reconocido. Completando verificación de seguridad...";
           this.cdr.detectChanges();
           return;
         }

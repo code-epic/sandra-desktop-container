@@ -15,23 +15,33 @@ static LIMITLESS_CLIENTS: OnceLock<Mutex<HashMap<String, reqwest::blocking::Clie
     OnceLock::new();
 
 fn get_or_create_client(
+    app_handle: &AppHandle,
     app_id: &str,
+    remote_url: &str,
 ) -> Result<reqwest::blocking::Client, Box<dyn std::error::Error>> {
+    let assessment = crate::tls::assess_tls_target(Some(app_handle), remote_url);
+    let bucket = if assessment.lan_self_signed_fallback {
+        "lan-permissive"
+    } else {
+        "strict"
+    };
+    let cache_key = format!("{}|{}|{}", app_id, bucket, crate::tls::tls_route_epoch());
     let clients_map = LIMITLESS_CLIENTS.get_or_init(|| Mutex::new(HashMap::new()));
     let mut map = clients_map.lock().unwrap();
 
-    if let Some(client) = map.get(app_id) {
+    if let Some(client) = map.get(&cache_key) {
         return Ok(client.clone());
     }
 
-    let client = reqwest::blocking::Client::builder()
-        .user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-        .danger_accept_invalid_certs(true)
-        .cookie_store(true) // <--- MAGIA: Mantiene PHPSESSID, _csrf, etc. internamente
-        .timeout(std::time::Duration::from_secs(30))
-        .build()?;
+    let client = crate::tls::build_blocking_client(
+        Some(app_handle),
+        remote_url,
+        std::time::Duration::from_secs(30),
+        true,
+        None,
+    )?;
 
-    map.insert(app_id.to_string(), client.clone());
+    map.insert(cache_key, client.clone());
     Ok(client)
 }
 
@@ -50,7 +60,7 @@ pub fn proxy_limitless_url(
         format!("{}://{}", scheme, host)
     };
 
-    let client = get_or_create_client(app_id)?;
+    let client = get_or_create_client(app_handle, app_id, remote_url)?;
 
     if remote_url.contains("sockjs-node")
         || remote_url.contains("ng-cli-ws")

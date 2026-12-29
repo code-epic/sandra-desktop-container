@@ -20,6 +20,12 @@ pub struct NetworkEventDetails {
     pub source: String,
 }
 
-pub fn emit_network_log(app_handle: &AppHandle, payload: NetworkEventPayload) {
+pub fn emit_network_log(app_handle: &AppHandle, mut payload: NetworkEventPayload) {
+    payload.message = crate::audit_log::redact_sensitive_text(&payload.message);
+    payload.details.url = crate::audit_log::redact_sensitive_text(&payload.details.url);
+    payload.details.request_headers =
+        crate::audit_log::redact_headers_map(&payload.details.request_headers);
+    payload.details.response_body =
+        crate::audit_log::redact_sensitive_text(&payload.details.response_body);
     let _ = app_handle.emit("app:log_network", payload);
 }

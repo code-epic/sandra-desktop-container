@@ -1,3 +1,4 @@
+use url::Url;
 use std::collections::HashMap;
 use tauri::http::{header::CONTENT_TYPE, response::Builder, Response};
 use tauri::AppHandle;
@@ -40,6 +41,48 @@ pub fn apply_sandra_v1_api_headers(
     } else {
         None
     };
+
+    // Política de menor privilegio: solo se inyectan credenciales Sandra al host
+    // de la conexión activa (o a loopback cuando la conexión activa también es local).
+    // Esto preserva el flujo JWT de los iframes `sandra-app://` y evita filtrar el
+    // token hacia dominios arbitrarios en modos external/bypass/csrf-sync/limitless.
+    if active_conn.is_some() {
+        let parsed_host = Url::parse(remote_url)
+            .ok()
+            .and_then(|u| u.host_str().map(|h| h.trim_matches(|c| c == '[' || c == ']').to_ascii_lowercase()));
+        let allowed = parsed_host.as_deref().map(|host| {
+            let conn_host = active_conn
+                .as_ref()
+                .map(|c| c.ip_address.trim().to_ascii_lowercase())
+                .unwrap_or_default();
+            let mapped_ip_str = crate::tls::resolve_private_domain_ip(Some(app_handle), host)
+                .map(|ip| ip.to_string());
+            let same_host = host == conn_host
+                || mapped_ip_str
+                    .as_deref()
+                    .map(|ip| ip.eq_ignore_ascii_case(&conn_host))
+                    .unwrap_or(false);
+            let host_is_private = crate::tls::is_private_or_loopback_host(host)
+                || mapped_ip_str
+                    .as_deref()
+                    .map(crate::tls::is_private_or_loopback_host)
+                    .unwrap_or(false);
+            let both_loopback =
+                host_is_private && crate::tls::is_private_or_loopback_host(&conn_host);
+            same_host || both_loopback
+        }).unwrap_or(false);
+        if !allowed {
+            crate::audit_log::record_sandbox_event(
+                app_handle,
+                "proxy",
+                "v1_api_credential_injection",
+                remote_url,
+                "blocked",
+                Some(serde_json::json!({ "reason": "host-not-allowlisted" })),
+            );
+            return req;
+        }
+    }
 
     let resolved_hash = explicit_hash
         .filter(|h| !h.trim().is_empty())

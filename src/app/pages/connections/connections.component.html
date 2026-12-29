@@ -1,49 +1,63 @@
 <div class="connections-wrapper fade-in">
-    <!-- Identity Header -->
-    <div class="identity-header">
-        <div class="id-section">
-            <span class="id-tag">CODIGO SSID</span>
-            <div class="id-data">
-                {{ clientId }}
-                <i class="fas fa-copy copy-btn" (click)="copyId($event)"></i>
+    <!-- CABECERA SUPERIOR: IDENTIDAD VISUAL Y TELEMETRÍA DEL NODO -->
+    <header class="conn-top-header">
+        <div class="conn-brand-block">
+            <h1 class="conn-page-title">
+                <span class="conn-brand-main">Sandra</span> <span class="conn-brand-sub">Conexiones</span>
+            </h1>
+            <div class="conn-os-badge">
+                <span class="conn-os-icon">
+                    <i class="fas fa-satellite-dish"></i>
+                </span>
+                <span>Topología de Enlace Seguro · HTTPS / WSS · Cifrado Interno Argon2id</span>
             </div>
         </div>
-        
-        <div class="header-spacer"></div>
 
-        <div class="id-section text-right">
-            <span class="id-tag">LOCAL IP - HOST</span>
-            <div class="id-data status-green">{{ localIp }}</div>
+        <div class="conn-node-chips">
+            <div class="node-chip clickable" (click)="copyId($event)" title="Clic para copiar el SSID único de este nodo">
+                <span class="node-chip-icon"><i class="fas fa-fingerprint"></i></span>
+                <div class="node-chip-body">
+                    <span class="node-chip-label">Código SSID</span>
+                    <span class="node-chip-val">{{ clientId }} <i class="far fa-copy copy-hint"></i></span>
+                </div>
+            </div>
+
+            <div class="node-chip" title="Dirección IP local activa en este equipo">
+                <span class="node-chip-icon emerald"><i class="fas fa-network-wired"></i></span>
+                <div class="node-chip-body">
+                    <span class="node-chip-label">Host Local</span>
+                    <span class="node-chip-val text-emerald">{{ localIp }}</span>
+                </div>
+            </div>
         </div>
-    </div>
+    </header>
 
-
-    <!-- Main Content -->
+    <!-- ÁREA DE TRABAJO EN 2 COLUMNAS CON MÁRGENES EQUILIBRADOS -->
     <div class="connections-main">
-        <!-- Sidebar List -->
+        <!-- COLUMNA IZQUIERDA: CATÁLOGO DE SERVIDORES -->
         <aside class="conn-sidebar">
             <div class="sidebar-top">
                 <div class="sidebar-title-group">
                     <span class="sidebar-title">Servidores</span>
                     <span class="sidebar-summary" *ngIf="savedConnections.length > 0">
-                        {{ availableServersCount }} disp · {{ activeServersCount }} act
+                        {{ availableServersCount }} disponibles · {{ activeServersCount }} activo
                     </span>
                 </div>
                 <div class="sidebar-actions">
-                    <button class="refresh-conn-btn" (click)="checkAllServersAvailability(true)"
+                    <button type="button" class="refresh-conn-btn" (click)="checkAllServersAvailability(true)"
                         [disabled]="isScanningServers" title="Verificar disponibilidad de servidores">
                         <i class="fas fa-sync-alt" [class.fa-spin]="isScanningServers"></i>
                     </button>
-                    <button class="add-conn-btn" (click)="resetForm()" title="Nueva Conexión">
+                    <button type="button" class="add-conn-btn" (click)="resetForm()" title="Registrar nueva conexión">
                         <i class="fas fa-plus"></i>
                     </button>
                 </div>
             </div>
-            
+
             <div class="conn-scroller">
-                <div class="conn-card" *ngFor="let conn of savedConnections" 
+                <div class="conn-card" *ngFor="let conn of savedConnections"
                     [class.is-active]="form.id === conn.id"
-                    [class.is-connected]="conn.is_connected" 
+                    [class.is-connected]="conn.is_connected"
                     (click)="selectConnection(conn)">
                     <div class="conn-main-info">
                         <div class="conn-title-row">
@@ -54,374 +68,767 @@
                                 [class.is-offline]="!conn.is_connected && conn.id !== undefined && serverAvailability[conn.id] === 'offline'"
                                 [class.is-checking]="!conn.is_connected && conn.id !== undefined && serverAvailability[conn.id] === 'checking'">
                                 <span class="status-dot"></span>
-                                {{ conn.is_connected ? 'Activo' : (conn.id !== undefined && serverAvailability[conn.id] === 'online' ? 'Disponible' : (conn.id !== undefined && serverAvailability[conn.id] === 'checking' ? 'Probando' : 'Inactivo')) }}
+                                {{ conn.is_connected ? 'Activo' : (conn.id !== undefined && serverAvailability[conn.id] === 'online' ? 'En línea' : (conn.id !== undefined && serverAvailability[conn.id] === 'checking' ? 'Sondeando' : 'Inactivo')) }}
                             </span>
                         </div>
-                        <code class="conn-address">{{ conn.ip_address }}:{{ conn.port }}</code>
+
+                        <div class="conn-card-endpoints">
+                            <code class="conn-address">{{ conn.ip_address }}:{{ conn.port }}</code>
+                            <span class="wss-mini-tag">WSS :{{ conn.wss_port || 8443 }}</span>
+                        </div>
                     </div>
-                    <button class="delete-icon-btn" (click)="deleteConn($event, conn.id!)" title="Eliminar perfil">
-                        <i class="fas fa-trash-alt"></i>
-                    </button>
+
+                    <div class="conn-card-quick-btns">
+                        <button type="button" class="probe-icon-btn" (click)="runPortScan(conn, $event)"
+                            title="Sonar de puertos (80 · 443 · 8443)">
+                            <i class="fas fa-broadcast-tower"></i>
+                        </button>
+                        <button type="button" class="probe-icon-btn trace" (click)="runConnectionTrace(conn, $event)"
+                            title="Sonda de traza completa">
+                            <i class="fas fa-route"></i>
+                        </button>
+                        <button type="button" class="delete-icon-btn" (click)="deleteConn($event, conn.id!)"
+                            title="Eliminar perfil">
+                            <i class="fas fa-trash-alt"></i>
+                        </button>
+                    </div>
                 </div>
-                
+
                 <div class="empty-state" *ngIf="savedConnections.length === 0">
-                    <i class="fas fa-satellite-dish"></i>
-                    <p>Sin conexiones</p>
+                    <div class="empty-icon-circle">
+                        <i class="fas fa-satellite-dish"></i>
+                    </div>
+                    <strong>Sin nodos registrados</strong>
+                    <p>Crea un perfil para enlazar con Sandra Server.</p>
                 </div>
             </div>
         </aside>
 
-        <!-- Editor Form -->
+        <!-- COLUMNA DERECHA: CONFIGURACIÓN ORGANIZADA DEL PERFIL -->
         <main class="conn-editor">
-            <!-- Header Fijo -->
+            <!-- Header Fijo con Lanzadores de Sondas Flotantes -->
             <div class="editor-fixed-header">
-                <div class="editor-header-flex">
-                    <h2 class="editor-title">
-                        <i class="fas" [class.fa-edit]="form.id" [class.fa-plus-circle]="!form.id"></i>
-                        {{ form.id ? 'Editar Conexión' : 'Nueva Conexión' }}
-                    </h2>
-                    <div class="editor-header-status">
-                        <span class="conn-status-pill" *ngIf="form.ip_address"
-                            [class.is-active-conn]="form.is_connected"
-                            [class.is-online]="!form.is_connected && verifyStatus === 'success'"
-                            [class.is-offline]="!form.is_connected && verifyStatus === 'error'"
-                            [class.is-checking]="!form.is_connected && verifyStatus === 'checking'">
-                            <span class="status-dot"></span>
-                            {{ form.is_connected ? 'Sesión Activa' : (verifyStatus === 'success' ? 'Disponible' : (verifyStatus === 'checking' ? 'Verificando...' : (verifyStatus === 'error' ? 'No disponible' : 'Sin verificar'))) }}
+                <div class="editor-title-block">
+                    <div class="editor-icon-badge" [class.connected]="form.is_connected">
+                        <i class="fas" [class.fa-server]="form.id" [class.fa-plus]="!form.id"></i>
+                    </div>
+                    <div>
+                        <h2 class="editor-title">
+                            {{ form.id ? (form.name || 'Editar Conexión') : 'Nueva Conexión' }}
+                        </h2>
+                        <span class="editor-subtitle">
+                            {{ form.id ? 'Configuración técnica del perfil y sondas de red' : 'Define el destino principal API y el bus WebSocket seguro' }}
                         </span>
-                        <button type="button" class="btn-test-host" *ngIf="form.ip_address"
-                            (click)="verifyHost(true)" [disabled]="verifyStatus === 'checking'">
-                            <i class="fas" [class.fa-satellite-dish]="verifyStatus !== 'checking'" [class.fa-circle-notch]="verifyStatus === 'checking'" [class.fa-spin]="verifyStatus === 'checking'"></i>
-                            Probar Host
+                    </div>
+                </div>
+
+                <div class="editor-probes-bar">
+                    <span class="conn-status-pill pill-lg" *ngIf="form.ip_address"
+                        [class.is-active-conn]="form.is_connected"
+                        [class.is-online]="!form.is_connected && verifyStatus === 'success'"
+                        [class.is-offline]="!form.is_connected && verifyStatus === 'error'"
+                        [class.is-checking]="!form.is_connected && verifyStatus === 'checking'">
+                        <span class="status-dot"></span>
+                        {{ form.is_connected ? 'Sesión Activa' : (verifyStatus === 'success' ? 'Alcanzable' : (verifyStatus === 'checking' ? 'Verificando...' : (verifyStatus === 'error' ? 'Sin respuesta' : 'Pendiente'))) }}
+                    </span>
+
+                    <span class="miap-header-pill" *ngIf="activeMiapStatus && activeMiapStatus.detected"
+                        [class.ready]="activeMiapStatus.enabled"
+                        [class.disabled]="!activeMiapStatus.enabled"
+                        [title]="activeMiapStatus.detail">
+                        <i class="fas fa-comments"></i>
+                        {{ activeMiapStatus.enabled ? 'MIAP/1.0 READY' : 'MIAP OFF' }}
+                    </span>
+
+                    <button type="button" class="btn-probe-trigger subtle"
+                        [disabled]="!form.ip_address || verifyStatus === 'checking'"
+                        (click)="verifyHost(true)" title="Pulso TCP instantáneo al puerto API">
+                        <i class="fas" [class.fa-bolt]="verifyStatus !== 'checking'"
+                            [class.fa-circle-notch]="verifyStatus === 'checking'"
+                            [class.fa-spin]="verifyStatus === 'checking'"></i>
+                        <span>Pulso</span>
+                    </button>
+
+                    <button type="button" class="btn-probe-trigger radar"
+                        [disabled]="!form.ip_address"
+                        (click)="runPortScan()"
+                        title="Abrir Sonar de Puertos (80 · 443 · 8443)">
+                        <i class="fas fa-broadcast-tower"></i>
+                        <span>Radar 80 · 443 · 8443</span>
+                    </button>
+
+                    <button type="button" class="btn-probe-trigger trace"
+                        [disabled]="!form.ip_address"
+                        (click)="runConnectionTrace()"
+                        title="Abrir Sonda de Traza Multi-Etapa">
+                        <i class="fas fa-route"></i>
+                        <span>Sonda de Traza</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Cuerpo del Formulario en Secciones con Espaciado Limpio -->
+            <div class="editor-scroll-area">
+                <div class="sections-stack">
+
+                    <!-- SECCIÓN 1: NODO PRINCIPAL Y PUERTO REST API -->
+                    <section class="conn-section-card">
+                        <div class="section-card-head">
+                            <span class="section-step-num">01</span>
+                            <div>
+                                <h3>Nodo Principal y Capa REST API</h3>
+                                <p>Identificador del perfil, dominio/IP y puerto de transporte principal (80 HTTP · 443 HTTPS)</p>
+                            </div>
+                        </div>
+
+                        <div class="section-fields">
+                            <div class="form-group">
+                                <label>Nombre del Perfil</label>
+                                <div class="input-shell">
+                                    <i class="fas fa-tag shell-icon"></i>
+                                    <input type="text" [(ngModel)]="form.name" (ngModelChange)="onProfileNameChange()"
+                                        placeholder="Ej: Sandra Producción Principal">
+                                </div>
+                            </div>
+
+                            <div class="form-row">
+                                <div class="form-group col-host">
+                                    <label>IP / Dominio del Servidor</label>
+                                    <div class="input-shell has-indicator">
+                                        <i class="fas fa-network-wired shell-icon"></i>
+                                        <input type="text" [(ngModel)]="form.ip_address" (ngModelChange)="onAddressChange()"
+                                            placeholder="Ej: code-epic.com o 192.168.1.10">
+                                        <div class="shell-indicator">
+                                            <i *ngIf="verifyStatus === 'checking'" class="fas fa-circle-notch fa-spin checking"></i>
+                                            <i *ngIf="verifyStatus === 'success'" class="fas fa-check-circle success"></i>
+                                            <i *ngIf="verifyStatus === 'error'" class="fas fa-times-circle error"></i>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="form-group col-port">
+                                    <div class="label-presets-row">
+                                        <label>Puerto API</label>
+                                        <div class="port-quick-chips">
+                                            <button type="button" [class.active]="form.port === 80" (click)="selectApiPortPreset(80)">80</button>
+                                            <button type="button" [class.active]="form.port === 443" (click)="selectApiPortPreset(443)">443</button>
+                                            <button type="button" [class.active]="form.port === 8443" (click)="selectApiPortPreset(8443)">8443</button>
+                                        </div>
+                                    </div>
+                                    <div class="input-shell">
+                                        <i class="fas fa-hashtag shell-icon"></i>
+                                        <input type="number" [(ngModel)]="form.port" (ngModelChange)="onAddressChange()" placeholder="443">
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- SECCIÓN 2: BUS WEBSOCKET EN TIEMPO REAL & MIAP -->
+                    <section class="conn-section-card">
+                        <div class="section-card-head">
+                            <span class="section-step-num">02</span>
+                            <div>
+                                <h3>Canal Tiempo Real y Mensajería MIAP (WSS)</h3>
+                                <p>Host dedicado o heredado para notificaciones push, tickets HSF y mensajería cifrada</p>
+                            </div>
+                        </div>
+
+                        <div class="section-fields">
+                            <div class="form-row">
+                                <div class="form-group col-host">
+                                    <label>Host WebSocket (WSS)</label>
+                                    <div class="input-shell">
+                                        <i class="fas fa-globe shell-icon"></i>
+                                        <input type="text" [(ngModel)]="form.wss_host"
+                                            [placeholder]="form.ip_address || 'wss.midominio.com'">
+                                    </div>
+                                </div>
+
+                                <div class="form-group col-port">
+                                    <div class="label-presets-row">
+                                        <label>Puerto WSS</label>
+                                        <div class="port-quick-chips">
+                                            <button type="button" [class.active]="form.wss_port === 8443" (click)="selectWssPortPreset(8443)">8443</button>
+                                            <button type="button" [class.active]="form.wss_port === 443" (click)="selectWssPortPreset(443)">443</button>
+                                        </div>
+                                    </div>
+                                    <div class="input-shell">
+                                        <i class="fas fa-plug shell-icon"></i>
+                                        <input type="number" [(ngModel)]="form.wss_port" placeholder="8443">
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- SECCIÓN 3: IDENTIDAD CRIPTOGRÁFICA Y CREDENCIALES -->
+                    <section class="conn-section-card">
+                        <div class="section-card-head">
+                            <span class="section-step-num">03</span>
+                            <div>
+                                <h3>Identidad Criptográfica del Canal</h3>
+                                <p>Huella determinística X-Device-Context y estado del token JWT compartido con sandra-app://</p>
+                            </div>
+                        </div>
+
+                        <div class="section-fields">
+                            <div class="form-row">
+                                <div class="form-group col-equal">
+                                    <label class="label-with-icon">
+                                        <span>Hash Identidad (32 chars)</span>
+                                        <div class="tooltip-container">
+                                            <i class="fas fa-fingerprint technical-icon"></i>
+                                            <div class="tooltip-content">Hash único derivado del hardware para firmar peticiones hacia Sandra Server.</div>
+                                        </div>
+                                    </label>
+                                    <div class="input-shell secure-shell has-indicator">
+                                        <i class="fas fa-hashtag shell-icon"></i>
+                                        <input type="text" [value]="form.hash || 'Calculando...'" readonly>
+                                        <div class="shell-indicator">
+                                            <i class="far fa-copy copy-btn" (click)="copyToClipboard(form.hash, $event)" title="Copiar Hash"></i>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="form-group col-equal">
+                                    <label class="label-with-icon">
+                                        <span>Sesión JWT Almacenada</span>
+                                        <div class="tooltip-container">
+                                            <i class="fas fa-key technical-icon"></i>
+                                            <div class="tooltip-content">Token protegido en reposo con AES-256-GCM e inyectado solo en el host autorizado.</div>
+                                        </div>
+                                    </label>
+                                    <div class="input-shell secure-shell has-indicator">
+                                        <i class="fas fa-shield-halved shell-icon"></i>
+                                        <input type="text" [value]="maskedJwtPreview" readonly>
+                                        <div class="shell-indicator" *ngIf="form.jwt">
+                                            <i class="far fa-copy copy-btn" (click)="copyToClipboard(form.jwt, $event)" title="Copiar JWT"></i>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- Sugerencia discreta cuando el puerto actual no responde -->
+                    <div class="form-hint-banner" *ngIf="verifyStatus === 'error' && form.ip_address.length > 2">
+                        <div class="hint-left">
+                            <i class="fas fa-compass"></i>
+                            <span>
+                                El puerto <strong>:{{ form.port }}</strong> no respondió al pulso inicial. Lanza el <strong>Sonar de Puertos</strong> para descubrir el puerto activo.
+                            </span>
+                        </div>
+                        <button type="button" class="btn-hint-action" (click)="runPortScan()">
+                            Abrir Radar 80 · 443 · 8443
+                        </button>
+                    </div>
+
+                </div>
+            </div>
+
+            <!-- Footer Fijo con Márgenes Amplios -->
+            <footer class="editor-fixed-footer">
+                <div class="footer-meta-hint">
+                    <ng-container *ngIf="form.last_connected; else readyHint">
+                        <i class="far fa-clock"></i> Último enlace establecido: <strong>{{ form.last_connected }}</strong>
+                    </ng-container>
+                    <ng-template #readyHint>
+                        <i class="fas fa-lock"></i> Transporte firmado con protocolo <strong>ALQUIMIA-SDC</strong>
+                    </ng-template>
+                </div>
+
+                <div class="actions-group">
+                    <button type="button" class="btn-setup-back" (click)="save()" [disabled]="!form.name || !form.ip_address">
+                        <i class="fas" [class.fa-save]="!form.id" [class.fa-sync]="form.id"></i>
+                        {{ form.id ? 'Actualizar Perfil' : 'Guardar Perfil' }}
+                    </button>
+
+                    <button type="button" class="btn-setup-next" (click)="connect()"
+                        [disabled]="!form.ip_address"
+                        [ngClass]="form.is_connected ? 'btn-danger' : ''">
+                        <i class="fas" [class.fa-plug]="!form.is_connected" [class.fa-unlink]="form.is_connected"></i>
+                        {{ form.is_connected ? 'Desconectar' : (form.id ? 'Conectar Servidor' : 'Validar y Conectar') }}
+                    </button>
+                </div>
+            </footer>
+        </main>
+    </div>
+</div>
+
+<!-- ========================================================================= -->
+<!-- MODAL FLOTANTE SONAR / RADAR SANDRA (FASE SONAR -> FASE RESUMEN EJECUTIVO) -->
+<!-- ========================================================================= -->
+<div class="conn-modal-overlay sonar-overlay" *ngIf="showSonarModal" (click)="closeSonarModal()">
+    <div class="sonar-floating-modal" [class.is-summary]="sonarPhase === 'summary'" (click)="$event.stopPropagation()">
+
+        <!-- Botón Cerrar Flotante -->
+        <button type="button" class="sonar-close-btn" (click)="closeSonarModal()" title="Cerrar sonda">
+            <i class="fas fa-times"></i>
+        </button>
+
+        <!-- ===================================================== -->
+        <!-- FASE 1: SONAR / RADAR ELEGANTE CON EL LOGO DE SANDRA  -->
+        <!-- ===================================================== -->
+        <div class="sonar-scanning-stage" *ngIf="sonarPhase === 'scanning'">
+            <div class="sonar-mode-kicker">
+                <span class="sonar-live-dot"></span>
+                {{ sonarMode === 'ports' ? 'SONAR DE ESPECTRO · PUERTOS 80 · 443 · 8443' : 'SONDA ACÚSTICA DE TRAZA MULTI-ETAPA' }}
+            </div>
+
+            <!-- Escenario Circular de Radar con Logo Oficial de Sandra -->
+            <div class="sandra-radar-stage" [class.trace-theme]="sonarMode === 'trace'">
+                <!-- Ondas acústicas expansivas -->
+                <span class="sonar-pulse-wave wave-1"></span>
+                <span class="sonar-pulse-wave wave-2"></span>
+                <span class="sonar-pulse-wave wave-3"></span>
+
+                <!-- Anillos concéntricos y ejes de mira -->
+                <div class="radar-grid-ring ring-outer"></div>
+                <div class="radar-grid-ring ring-mid"></div>
+                <div class="radar-grid-ring ring-inner"></div>
+                <div class="radar-crosshair-h"></div>
+                <div class="radar-crosshair-v"></div>
+
+                <!-- Haz cónico giratorio del radar -->
+                <div class="radar-sweep-cone"></div>
+
+                <!-- Puntos eco (blips) en coordenadas de radar + Canal MIAP/1.0 -->
+                <span class="radar-blip blip-a" [attr.data-tag]="sonarMode === 'ports' ? ':80' : 'DNS'"></span>
+                <span class="radar-blip blip-b" [attr.data-tag]="sonarMode === 'ports' ? ':443' : 'TLS'"></span>
+                <span class="radar-blip blip-c" [attr.data-tag]="sonarMode === 'ports' ? ':8443' : 'WSS'"></span>
+                <span class="radar-blip blip-d" data-tag="MIAP/1.0"></span>
+
+                <!-- Núcleo Central con el Logo Oficial de Sandra -->
+                <div class="sonar-logo-core">
+                    <img src="assets/sandra.png" alt="Sandra Sonar" class="sonar-sandra-img">
+                </div>
+            </div>
+
+            <h3 class="sonar-scan-title">
+                {{ sonarMode === 'ports' ? 'Explorando Puertos del Nodo' : 'Trazando Ruta hacia Sandra Server' }}
+            </h3>
+            <code class="sonar-target-pill">{{ form.ip_address }}{{ sonarMode === 'trace' ? (':' + form.port) : '' }}</code>
+            <p class="sonar-ticker-line">{{ sonarStatusLine }}</p>
+        </div>
+
+        <!-- ===================================================== -->
+        <!-- FASE 2: RESUMEN EJECUTIVO DE LA SONDA / ESCANEO       -->
+        <!-- ===================================================== -->
+        <div class="sonar-summary-stage fade-in" *ngIf="sonarPhase === 'summary'">
+            <!-- Cabecera del Resumen con Mini Emblema Sandra y Selector de Sonda -->
+            <div class="summary-top-bar">
+                <div class="summary-brand-left">
+                    <div class="summary-mini-emblem">
+                        <img src="assets/sandra.png" alt="Sandra">
+                    </div>
+                    <div>
+                        <h3 class="summary-modal-title">
+                            {{ sonarMode === 'ports' ? 'Resumen de Espectro de Puertos' : 'Resumen de Traza de Conexión' }}
+                        </h3>
+                        <span class="summary-modal-sub">
+                            Perfil <strong>{{ form.name }}</strong> · Destino <code>{{ form.ip_address }}</code>
+                        </span>
+                    </div>
+                </div>
+
+                <div class="sonar-mode-tabs">
+                    <button type="button" [class.active]="sonarMode === 'ports'" (click)="runPortScan()">
+                        <i class="fas fa-broadcast-tower"></i> Puertos 80 · 443 · 8443
+                    </button>
+                    <button type="button" [class.active]="sonarMode === 'trace'" (click)="runConnectionTrace()">
+                        <i class="fas fa-route"></i> Traza de Ruta
+                    </button>
+                </div>
+            </div>
+
+            <!-- Estado de Error si no se pudo resolver el host -->
+            <div class="sonar-error-box" *ngIf="sonarError">
+                <i class="fas fa-exclamation-triangle"></i>
+                <div>
+                    <strong>No se pudo completar la sonda</strong>
+                    <p>{{ sonarError }}</p>
+                </div>
+            </div>
+
+            <!-- RESUMEN A: RADAR DE PUERTOS (80 · 443 · 8443) -->
+            <ng-container *ngIf="sonarMode === 'ports' && portScanReport && !sonarError">
+                <div class="summary-kpi-banner" [class.is-ok]="openScannedPortsCount > 0" [class.is-warn]="openScannedPortsCount === 0">
+                    <div class="banner-left">
+                        <i class="fas" [class.fa-check-circle]="openScannedPortsCount > 0" [class.fa-times-circle]="openScannedPortsCount === 0"></i>
+                        <div>
+                            <strong>
+                                {{ openScannedPortsCount > 0
+                                    ? (openScannedPortsCount + ' de ' + portScanReport.ports.length + ' puertos activos detectados')
+                                    : 'Ningún puerto estándar respondió en el destino' }}
+                            </strong>
+                            <span>
+                                IP resuelta: {{ portScanReport.resolved_ips.join(', ') || portScanReport.host }}
+                                · {{ portScanReport.is_private_lan ? 'Red Privada LAN / Local' : 'Red Pública WAN' }}
+                            </span>
+                        </div>
+                    </div>
+                    <span class="banner-rtt">{{ portScanReport.total_duration_ms }} ms</span>
+                </div>
+
+                <!-- Tarjeta Estado Pre-Login Canal MIAP/1.0 en Radar de Puertos -->
+                <div class="miap-sonar-strip"
+                    [class.ready]="portScanReport.miap?.enabled"
+                    [class.off]="!portScanReport.miap?.enabled">
+                    <div class="miap-strip-left">
+                        <span class="miap-strip-icon">
+                            <i class="fas" [class.fa-shield-alt]="portScanReport.miap?.enabled" [class.fa-power-off]="!portScanReport.miap?.enabled"></i>
+                        </span>
+                        <div>
+                            <div class="miap-strip-head">
+                                <strong>Canal Criptográfico {{ portScanReport.miap?.protocol || 'MIAP/1.0' }}</strong>
+                                <span class="miap-state-tag"
+                                    [class.ready]="portScanReport.miap?.enabled"
+                                    [class.off]="!portScanReport.miap?.enabled">
+                                    {{ portScanReport.miap?.enabled ? 'READY' : 'OFF' }}
+                                </span>
+                            </div>
+                            <span class="miap-strip-sub">
+                                {{ portScanReport.miap?.detail || 'Canal privado MIAP no detectado o apagado en este nodo.' }}
+                            </span>
+                        </div>
+                    </div>
+                    <div class="miap-strip-chips" *ngIf="portScanReport.miap?.enabled">
+                        <code *ngIf="portScanReport.miap?.ws_path">{{ portScanReport.miap?.ws_path }}</code>
+                        <code *ngIf="portScanReport.miap?.handshake_verb">{{ portScanReport.miap?.handshake_verb }}</code>
+                        <code *ngFor="let tr of portScanReport.miap?.transports">{{ tr | uppercase }}</code>
+                    </div>
+                </div>
+
+                <div class="sonar-ports-grid">
+                    <div class="sonar-port-card" *ngFor="let p of portScanReport.ports"
+                        [class.open]="p.open"
+                        [class.closed]="!p.open"
+                        [class.active-choice]="form.port === p.port || form.wss_port === p.port">
+                        <div class="spc-head">
+                            <div class="spc-port-info">
+                                <span class="spc-port">:{{ p.port }}</span>
+                                <span class="spc-role">{{ p.service_role }}</span>
+                            </div>
+                            <span class="spc-badge" [class.open]="p.open">
+                                <span class="spc-dot"></span>
+                                {{ p.open ? 'ABIERTO' : 'CERRADO' }}
+                            </span>
+                        </div>
+
+                        <div class="spc-detail">{{ p.detail }}</div>
+
+                        <div class="spc-actions" *ngIf="p.open">
+                            <button type="button" class="btn-spc-use"
+                                [class.selected]="form.port === p.port"
+                                (click)="applyScannedPort(p, 'api')">
+                                <i class="fas" [class.fa-check-circle]="form.port === p.port" [class.fa-server]="form.port !== p.port"></i>
+                                <span>{{ form.port === p.port ? 'Puerto API Activo' : 'Asignar a API' }}</span>
+                            </button>
+                            <button type="button" class="btn-spc-use wss"
+                                [class.selected]="form.wss_port === p.port"
+                                (click)="applyScannedPort(p, 'wss')">
+                                <i class="fas" [class.fa-check-circle]="form.wss_port === p.port" [class.fa-plug]="form.wss_port !== p.port"></i>
+                                <span>{{ form.wss_port === p.port ? 'Puerto WSS Activo' : 'Asignar a WSS' }}</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="sonar-modal-footer">
+                    <button type="button" class="btn-sonar-secondary" (click)="runPortScan()">
+                        <i class="fas fa-redo-alt"></i> Repetir Radar
+                    </button>
+                    <div class="sonar-footer-right">
+                        <button type="button" class="btn-sonar-magic"
+                            *ngIf="portScanReport.recommended_api_port || portScanReport.recommended_wss_port"
+                            (click)="applyRecommendedPorts()">
+                            <i class="fas fa-magic"></i> Aplicar Puertos Óptimos
+                        </button>
+                        <button type="button" class="btn-sonar-primary" (click)="closeSonarModal()">
+                            Listo
                         </button>
                     </div>
                 </div>
-            </div>
+            </ng-container>
 
-            <!-- Área con Scroll -->
-            <div class="editor-scroll-area">
-                <div class="form-technical-grid">
-                    <div class="form-group full-width">
-                        <label>Nombre de Perfil</label>
-                        <div class="input-shell">
-                            <i class="fas fa-tag shell-icon"></i>
-                            <input type="text" [(ngModel)]="form.name" placeholder="Ej: Servidor Producción">
+            <!-- RESUMEN B: SONDA DE TRAZA DE CONEXIÓN MULTI-ETAPA -->
+            <ng-container *ngIf="sonarMode === 'trace' && traceReport && !sonarError">
+                <div class="summary-kpi-banner" [class.is-ok]="traceReport.overall_ok" [class.is-warn]="!traceReport.overall_ok">
+                    <div class="banner-left">
+                        <i class="fas" [class.fa-check-double]="traceReport.overall_ok" [class.fa-exclamation-circle]="!traceReport.overall_ok"></i>
+                        <div>
+                            <strong>{{ traceReport.overall_ok ? 'Ruta verificada hacia Sandra Server' : 'Ruta con interrupción de transporte' }}</strong>
+                            <span>{{ traceReport.summary }}</span>
                         </div>
                     </div>
+                    <span class="banner-rtt">{{ traceReport.total_duration_ms }} ms</span>
+                </div>
 
-                <div class="form-row">
-                    <div class="form-group flex-3">
-                        <label>IP / Hostname</label>
-                        <div class="input-shell">
-                            <i class="fas fa-network-wired shell-icon"></i>
-                            <input type="text" [(ngModel)]="form.ip_address" (ngModelChange)="onAddressChange()" placeholder="192.168.1.10">
-                            <div class="shell-indicator">
-                                <i *ngIf="verifyStatus === 'checking'" class="fas fa-circle-notch fa-spin checking"></i>
-                                <i *ngIf="verifyStatus === 'success'" class="fas fa-check-circle success"></i>
-                                <i *ngIf="verifyStatus === 'error'" class="fas fa-times-circle error"></i>
+                <!-- Tarjeta Estado Pre-Login Canal MIAP/1.0 en Traza -->
+                <div class="miap-sonar-strip" *ngIf="traceReport.miap as miap"
+                    [class.ready]="miap.enabled"
+                    [class.disabled]="miap.detected && !miap.enabled">
+                    <div class="miap-strip-left">
+                        <span class="miap-strip-icon">
+                            <i class="fas" [class.fa-shield-halved]="miap.enabled" [class.fa-comment-slash]="!miap.enabled"></i>
+                        </span>
+                        <div>
+                            <div class="miap-strip-head">
+                                <strong>Canal Criptográfico {{ miap.protocol }}</strong>
+                                <span class="miap-state-tag" [class.ready]="miap.enabled" [class.warn]="miap.detected && !miap.enabled">
+                                    {{ miap.status }}
+                                </span>
                             </div>
+                            <span class="miap-strip-sub">{{ miap.detail }}</span>
                         </div>
                     </div>
+                    <div class="miap-strip-chips" *ngIf="miap.enabled">
+                        <code *ngIf="miap.ws_path">{{ miap.ws_path }}</code>
+                        <code *ngIf="miap.handshake_verb">{{ miap.handshake_verb }}</code>
+                        <code *ngFor="let tr of miap.transports">{{ tr | uppercase }}</code>
+                    </div>
+                </div>
 
-                    <div class="form-group flex-1">
-                        <label>Puerto</label>
-                        <div class="input-shell">
-                            <i class="fas fa-hashtag shell-icon"></i>
-                            <input type="number" [(ngModel)]="form.port" (ngModelChange)="onAddressChange()" placeholder="22">
+                <div class="sonar-trace-timeline">
+                    <div class="sonar-trace-step" *ngFor="let st of traceReport.steps" [ngClass]="'st-' + st.status">
+                        <div class="sts-marker">
+                            <i class="fas"
+                                [class.fa-check-circle]="st.status === 'ok'"
+                                [class.fa-exclamation-triangle]="st.status === 'warn'"
+                                [class.fa-times-circle]="st.status === 'fail'"
+                                [class.fa-minus-circle]="st.status === 'skip'"></i>
+                        </div>
+                        <div class="sts-body">
+                            <div class="sts-title-row">
+                                <span class="sts-step-num"> SALTO 0{{ st.step }} </span>
+                                <strong>{{ st.stage }}</strong>
+                                <code>{{ st.target }}</code>
+                            </div>
+                            <p class="sts-detail">{{ st.detail }}</p>
+                        </div>
+                        <div class="sts-rtt">
+                            {{ st.latency_ms > 0 ? (st.latency_ms + ' ms') : '—' }}
                         </div>
                     </div>
                 </div>
 
-                <div class="form-divider-dashed"></div>
-
-                <!-- WSS Custom Config (Advanced) -->
-                <div class="form-section-label">Configuración WebSocket (Opcional)</div>
-
-                <div class="form-row">
-                    <div class="form-group flex-2">
-                        <label>WSS Host</label>
-                        <div class="input-shell">
-                            <i class="fas fa-globe shell-icon"></i>
-                            <input type="text" [(ngModel)]="form.wss_host" placeholder="wss.midominio.com">
-                        </div>
-                    </div>
-                    <div class="form-group flex-1">
-                        <label>WSS Port</label>
-                        <div class="input-shell">
-                            <i class="fas fa-plug shell-icon"></i>
-                            <input type="number" [(ngModel)]="form.wss_port" placeholder="8443">
-                        </div>
-                    </div>
-                </div>
-
-                <div class="form-divider-dashed"></div>
-
-                    <!-- Secure Identity Fields (Merged Row) -->
-                    <div class="form-row">
-                        <!-- Hash Readonly Field -->
-                        <div class="form-group flex-1">
-                            <label class="label-with-icon">
-                                <span>Hash Identidad</span>
-                                <div class="tooltip-container">
-                                    <i class="fas fa-fingerprint technical-icon"></i>
-                                    <div class="tooltip-content cloud-tooltip">Hash único de firma para esta conexión.</div>
-                                </div>
-                            </label>
-                            <div class="input-shell secure-shell">
-                                <i class="fas fa-hashtag shell-icon"></i>
-                                <input type="text" [value]="form.hash || 'Pendiente...'" readonly>
-                                <div class="shell-indicator">
-                                    <i class="fas fa-copy copy-btn" (click)="copyToClipboard(form.hash, $event)" title="Copiar Hash"></i>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- JWT Readonly Field -->
-                        <div class="form-group flex-1">
-                            <label class="label-with-icon">
-                                <span>Token JWT</span>
-                                <div class="tooltip-container">
-                                    <i class="fas fa-key technical-icon"></i>
-                                    <div class="tooltip-content cloud-tooltip">Credencial de autorización emitida por el servidor.</div>
-                                </div>
-                            </label>
-                            <div class="input-shell secure-shell">
-                                <i class="fas fa-shield-halved shell-icon"></i>
-                                <input type="text" [value]="form.jwt || 'Pendiente...'" readonly>
-                                <div class="shell-indicator">
-                                    <i class="fas fa-copy copy-btn" (click)="copyToClipboard(form.jwt, $event)" title="Copiar JWT"></i>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="editor-scroll-spacer"></div>
-
-                <!-- Helper text -->
-                <p class="form-status-msg" *ngIf="!isHostAvailable && form.ip_address.length > 3">
-                    <span *ngIf="verifyStatus === 'checking'">
-                        <i class="fas fa-circle-notch fa-spin"></i> Verificando host y puerto...
-                    </span>
-                    <span *ngIf="verifyStatus === 'error'" class="text-error">
-                        Conexión fallida. Verifique que IP y Puerto {{ form.port }} estén accesibles.
-                    </span>
-                </p>
-            </div>
-
-            <!-- Footer Fijo -->
-            <div class="editor-fixed-footer">
-                <div class="actions-group">
-                    <button class="btn-setup-back" (click)="save()" [disabled]="!form.name || !form.ip_address">
-                        <i class="fas" [class.fa-save]="!form.id" [class.fa-sync]="form.id"></i> 
-                        {{ form.id ? 'Actualizar' : 'Guardar' }}
+                <div class="sonar-modal-footer">
+                    <button type="button" class="btn-sonar-secondary" (click)="runConnectionTrace()">
+                        <i class="fas fa-redo-alt"></i> Repetir Traza
                     </button>
-
-                    <button class="btn-setup-next" (click)="connect()"
-                        [disabled]="!isHostAvailable && !form.is_connected && connectionState !== 'connected'"
-                        [ngClass]="form.is_connected ? 'btn-danger' : ''">
-                        <i class="fas" [class.fa-plug]="!form.is_connected" [class.fa-unlink]="form.is_connected"></i>
-                        {{ form.is_connected ? 'Desconectar' : (form.id ? 'Conectar' : 'Probar Conexión') }}
-                    </button>
+                    <div class="sonar-footer-right">
+                        <button type="button" class="btn-sonar-magic" *ngIf="!traceReport.overall_ok" (click)="runPortScan()">
+                            <i class="fas fa-broadcast-tower"></i> Escanear 80 · 443 · 8443
+                        </button>
+                        <button type="button" class="btn-sonar-primary" (click)="closeSonarModal()">
+                            Listo
+                        </button>
+                    </div>
                 </div>
+            </ng-container>
+
+            <div class="sonar-modal-footer" *ngIf="sonarError">
+                <button type="button" class="btn-sonar-secondary"
+                    (click)="sonarMode === 'ports' ? runPortScan() : runConnectionTrace()">
+                    <i class="fas fa-redo-alt"></i> Reintentar Sonda
+                </button>
+                <button type="button" class="btn-sonar-primary" (click)="closeSonarModal()">Cerrar</button>
             </div>
-        </main>
+        </div>
     </div>
-
-  
 </div>
 
-
-  <!-- Challenge Gate Modal (Validación Captcha de Conexión Sandra Server) -->
-  <div class="conn-modal-overlay" *ngIf="showChallengeGateModal" (click)="closeChallengeGateModal()">
+<!-- Challenge Gate Modal (Validación Captcha de Conexión Sandra Server) -->
+<div class="conn-modal-overlay" *ngIf="showChallengeGateModal" (click)="closeChallengeGateModal()">
     <div class="conn-modal-card" (click)="$event.stopPropagation()">
-      <div class="conn-avatar-badge"
-        [class.tone-info]="!verifiedConnectionChallenge"
-        [class.tone-success]="!!verifiedConnectionChallenge">
-        <span class="conn-avatar-ring"></span>
-        <i class="fas"
-          [class.fa-shield-halved]="!verifiedConnectionChallenge"
-          [class.fa-circle-check]="!!verifiedConnectionChallenge"></i>
-      </div>
-      <div class="conn-modal-body">
-        <h3 class="conn-modal-title">Validación de Enlace Seguro</h3>
-        <p class="conn-modal-subtitle">
-          Verifique la autenticidad del canal antes de conectar con <strong>{{ form.name }}</strong>.
-        </p>
-
-        <div class="conn-details-box conn-challenge-details">
-          <div class="conn-detail-row">
-            <span class="conn-detail-label"><i class="fas fa-server"></i> Destino</span>
-            <code class="conn-detail-code">{{ form.ip_address }}:{{ form.port }}</code>
-          </div>
-          <div class="conn-detail-row">
-            <span class="conn-detail-label"><i class="fas fa-fingerprint"></i> Cabeceras</span>
-            <code class="conn-detail-code">X-Device-Context · Web-API-key</code>
-          </div>
+        <div class="conn-avatar-badge"
+            [class.tone-info]="!verifiedConnectionChallenge"
+            [class.tone-success]="!!verifiedConnectionChallenge">
+            <span class="conn-avatar-ring"></span>
+            <i class="fas"
+                [class.fa-shield-halved]="!verifiedConnectionChallenge"
+                [class.fa-circle-check]="!!verifiedConnectionChallenge"></i>
         </div>
+        <div class="conn-modal-body">
+            <h3 class="conn-modal-title">Validación de Enlace Seguro</h3>
+            <p class="conn-modal-subtitle">
+                Verifique la autenticidad del canal antes de conectar con <strong>{{ form.name }}</strong>.
+            </p>
 
-        <div class="conn-challenge-widget-wrap">
-          <app-challenge-box
-            [ip]="form.ip_address"
-            [port]="form.port"
-            [hash]="form.hash || ''"
-            [verifyRemotely]="true"
-            label="Validar canal con Sandra Server"
-            (challengeVerified)="onConnectionChallengeVerified($event)"
-            (challengeCleared)="onConnectionChallengeCleared()">
-          </app-challenge-box>
-        </div>
+            <div class="conn-details-box conn-challenge-details">
+                <div class="conn-detail-row">
+                    <span class="conn-detail-label"><i class="fas fa-server"></i> Destino</span>
+                    <code class="conn-detail-code">{{ form.ip_address }}:{{ form.port }}</code>
+                </div>
+                <div class="conn-detail-row">
+                    <span class="conn-detail-label"><i class="fas fa-fingerprint"></i> Cabeceras</span>
+                    <code class="conn-detail-code">X-Device-Context · Web-API-key</code>
+                </div>
+            </div>
 
-        <div class="conn-modal-actions">
-          <button type="button" class="btn-conn-primary"
-            [disabled]="!verifiedConnectionChallenge || isExecutingConnect"
-            (click)="proceedVerifiedConnect()">
-            <i class="fas fa-plug"></i> Establecer Enlace
-          </button>
-          <button type="button" class="btn-conn-neutral" (click)="closeChallengeGateModal()">
-            Cancelar
-          </button>
+            <div class="conn-challenge-widget-wrap">
+                <app-challenge-box
+                    [ip]="form.ip_address"
+                    [port]="form.port"
+                    [hash]="form.hash || ''"
+                    [verifyRemotely]="true"
+                    label="Validar canal con Sandra Server"
+                    (challengeVerified)="onConnectionChallengeVerified($event)"
+                    (challengeCleared)="onConnectionChallengeCleared()">
+                </app-challenge-box>
+            </div>
+
+            <div class="conn-modal-actions">
+                <button type="button" class="btn-conn-primary"
+                    [disabled]="!verifiedConnectionChallenge || isExecutingConnect"
+                    (click)="proceedVerifiedConnect()">
+                    <i class="fas fa-plug"></i> Establecer Enlace
+                </button>
+                <button type="button" class="btn-conn-neutral" (click)="closeChallengeGateModal()">
+                    Cancelar
+                </button>
+            </div>
         </div>
-      </div>
     </div>
-  </div>
+</div>
 
-  <!-- Connection Progress Modal (Estilo Guardar Registros Animado) -->
-  <div class="conn-modal-overlay" *ngIf="showModal">
+<!-- Connection Progress Modal -->
+<div class="conn-modal-overlay" *ngIf="showModal">
     <div class="conn-modal-card">
-      <div class="conn-avatar-badge tone-info">
-        <span class="conn-avatar-ring"></span>
-        <i class="fas fa-bolt"></i>
-      </div>
-      <div class="conn-modal-body">
-        <h3 class="conn-modal-title">Iniciando Conexión</h3>
-        <p class="conn-modal-subtitle">Estableciendo enlace con <strong>{{ form.name }}</strong></p>
-
-        <div class="conn-details-box">
-          <div class="conn-detail-row">
-            <span class="conn-detail-label"><i class="fas fa-sync fa-spin"></i> Estado</span>
-            <strong class="conn-detail-value">{{ connStatusMsg }}</strong>
-          </div>
-          <div class="conn-progress-track">
-            <div class="conn-progress-fill" [style.width.%]="connProgress"></div>
-          </div>
-          <div class="conn-detail-row">
-            <span class="conn-detail-label"><i class="fas fa-layer-group"></i> Fase</span>
-            <code class="conn-detail-code">{{ connProgress < 50 ? 'NEGOCIACIÓN' : 'AUTORIZACIÓN' }}</code>
-          </div>
-          <div class="conn-detail-row">
-            <span class="conn-detail-label"><i class="fas fa-lock"></i> Cifrado</span>
-            <code class="conn-detail-code">AES-256-GCM</code>
-          </div>
+        <div class="conn-avatar-badge tone-info">
+            <span class="conn-avatar-ring"></span>
+            <i class="fas fa-bolt"></i>
         </div>
-      </div>
-    </div>
-  </div>
+        <div class="conn-modal-body">
+            <h3 class="conn-modal-title">Iniciando Conexión</h3>
+            <p class="conn-modal-subtitle">Estableciendo enlace con <strong>{{ form.name }}</strong></p>
 
-  <!-- Welcome / Success Modal (Estilo Guardar Registros Animado) -->
-  <div class="conn-modal-overlay" *ngIf="showWelcomeModal" (click)="closeWelcome()">
+            <div class="conn-details-box">
+                <div class="conn-detail-row">
+                    <span class="conn-detail-label"><i class="fas fa-sync fa-spin"></i> Estado</span>
+                    <strong class="conn-detail-value">{{ connStatusMsg }}</strong>
+                </div>
+                <div class="conn-progress-track">
+                    <div class="conn-progress-fill" [style.width.%]="connProgress"></div>
+                </div>
+                <div class="conn-detail-row">
+                    <span class="conn-detail-label"><i class="fas fa-layer-group"></i> Fase</span>
+                    <code class="conn-detail-code">{{ connProgress < 50 ? 'NEGOCIACIÓN' : 'AUTORIZACIÓN' }}</code>
+                </div>
+                <div class="conn-detail-row">
+                    <span class="conn-detail-label"><i class="fas fa-lock"></i> Cifrado</span>
+                    <code class="conn-detail-code">AES-256-GCM</code>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Welcome / Success Modal -->
+<div class="conn-modal-overlay" *ngIf="showWelcomeModal" (click)="closeWelcome()">
     <div class="conn-modal-card" (click)="$event.stopPropagation()">
-      <div class="conn-avatar-badge tone-success">
-        <span class="conn-avatar-ring"></span>
-        <i class="fas fa-check-double"></i>
-      </div>
-      <div class="conn-modal-body">
-        <h3 class="conn-modal-title">¡Bienvenido a Sandra!</h3>
-        <p class="conn-modal-subtitle">
-          La sesión ha sido firmada y autorizada para el perfil <strong>{{ form.name }}</strong>.
-        </p>
-
-        <div class="conn-details-box">
-          <div class="conn-detail-row">
-            <span class="conn-detail-label"><i class="fas fa-signal"></i> Estado</span>
-            <strong class="conn-detail-value text-emerald">CONECTADO</strong>
-          </div>
-          <div class="conn-detail-row">
-            <span class="conn-detail-label"><i class="fas fa-shield-alt"></i> Protocolo</span>
-            <code class="conn-detail-code">ALQUIMIA-SDC</code>
-          </div>
-          <div class="conn-detail-row">
-            <span class="conn-detail-label"><i class="fas fa-server"></i> Servidor</span>
-            <code class="conn-detail-code">{{ form.ip_address }}:{{ form.port }}</code>
-          </div>
+        <div class="conn-avatar-badge tone-success">
+            <span class="conn-avatar-ring"></span>
+            <i class="fas fa-check-double"></i>
         </div>
+        <div class="conn-modal-body">
+            <h3 class="conn-modal-title">¡Bienvenido a Sandra!</h3>
+            <p class="conn-modal-subtitle">
+                La sesión ha sido firmada y autorizada para el perfil <strong>{{ form.name }}</strong>.
+            </p>
 
-        <div class="conn-modal-actions">
-          <button type="button" class="btn-conn-primary" (click)="closeWelcome()">
-            Continuar al Dashboard
-          </button>
+            <div class="conn-details-box">
+                <div class="conn-detail-row">
+                    <span class="conn-detail-label"><i class="fas fa-signal"></i> Estado</span>
+                    <strong class="conn-detail-value text-emerald">CONECTADO</strong>
+                </div>
+                <div class="conn-detail-row">
+                    <span class="conn-detail-label"><i class="fas fa-shield-alt"></i> Protocolo</span>
+                    <code class="conn-detail-code">ALQUIMIA-SDC</code>
+                </div>
+                <div class="conn-detail-row">
+                    <span class="conn-detail-label"><i class="fas fa-server"></i> Servidor</span>
+                    <code class="conn-detail-code">{{ form.ip_address }}:{{ form.port }}</code>
+                </div>
+            </div>
+
+            <div class="conn-modal-actions">
+                <button type="button" class="btn-conn-primary" (click)="closeWelcome()">
+                    Continuar al Dashboard
+                </button>
+            </div>
         </div>
-      </div>
     </div>
-  </div>
+</div>
 
-  <!-- Confirm Modal (Estilo Guardar Registros Animado) -->
-  <div class="conn-modal-overlay" *ngIf="showConfirmModal" (click)="closeConfirm()">
+<!-- Confirm Modal -->
+<div class="conn-modal-overlay" *ngIf="showConfirmModal" (click)="closeConfirm()">
     <div class="conn-modal-card" (click)="$event.stopPropagation()">
-      <div class="conn-avatar-badge tone-warning">
-        <span class="conn-avatar-ring"></span>
-        <i class="fas fa-exclamation-triangle"></i>
-      </div>
-      <div class="conn-modal-body">
-        <h3 class="conn-modal-title">{{ confirmTitle }}</h3>
-        <p class="conn-modal-subtitle">{{ confirmMessage }}</p>
-
-        <div class="conn-details-box">
-          <div class="conn-detail-row">
-            <span class="conn-detail-label"><i class="fas fa-server"></i> Perfil</span>
-            <strong class="conn-detail-value">{{ form.name }}</strong>
-          </div>
-          <div class="conn-detail-row">
-            <span class="conn-detail-label"><i class="fas fa-shield-alt"></i> Protocolo</span>
-            <code class="conn-detail-code">SDC-Seguridad</code>
-          </div>
+        <div class="conn-avatar-badge tone-warning">
+            <span class="conn-avatar-ring"></span>
+            <i class="fas fa-exclamation-triangle"></i>
         </div>
+        <div class="conn-modal-body">
+            <h3 class="conn-modal-title">{{ confirmTitle }}</h3>
+            <p class="conn-modal-subtitle">{{ confirmMessage }}</p>
 
-        <div class="conn-modal-actions">
-          <button type="button" class="btn-conn-danger" (click)="executeConfirm()">
-            <i class="fas" [ngClass]="confirmBtnParams.icon"></i> {{ confirmBtnParams.text }}
-          </button>
-          <button type="button" class="btn-conn-neutral" (click)="closeConfirm()">
-            Cancelar
-          </button>
+            <div class="conn-details-box">
+                <div class="conn-detail-row">
+                    <span class="conn-detail-label"><i class="fas fa-server"></i> Perfil</span>
+                    <strong class="conn-detail-value">{{ form.name }}</strong>
+                </div>
+                <div class="conn-detail-row">
+                    <span class="conn-detail-label"><i class="fas fa-shield-alt"></i> Protocolo</span>
+                    <code class="conn-detail-code">SDC-Seguridad</code>
+                </div>
+            </div>
+
+            <div class="conn-modal-actions">
+                <button type="button" class="btn-conn-danger" (click)="executeConfirm()">
+                    <i class="fas" [ngClass]="confirmBtnParams.icon"></i> {{ confirmBtnParams.text }}
+                </button>
+                <button type="button" class="btn-conn-neutral" (click)="closeConfirm()">
+                    Cancelar
+                </button>
+            </div>
         </div>
-      </div>
     </div>
-  </div>
+</div>
 
-  <!-- Feedback Modal (Estilo Guardar Registros Animado) -->
-  <div class="conn-modal-overlay" *ngIf="showFeedbackModal" (click)="closeFeedback()">
+<!-- Feedback Modal -->
+<div class="conn-modal-overlay" *ngIf="showFeedbackModal" (click)="closeFeedback()">
     <div class="conn-modal-card" (click)="$event.stopPropagation()">
-      <div class="conn-avatar-badge"
-        [class.tone-success]="feedbackType === 'success'"
-        [class.tone-error]="feedbackType === 'error'"
-        [class.tone-info]="feedbackType === 'info'">
-        <span class="conn-avatar-ring"></span>
-        <i class="fas"
-          [class.fa-check]="feedbackType === 'success'"
-          [class.fa-times-circle]="feedbackType === 'error'"
-          [class.fa-info-circle]="feedbackType === 'info'"></i>
-      </div>
-      <div class="conn-modal-body">
-        <h3 class="conn-modal-title">{{ feedbackTitle }}</h3>
-        <p class="conn-modal-subtitle">{{ feedbackMessage }}</p>
-
-        <div class="conn-details-box">
-          <div class="conn-detail-row">
-            <span class="conn-detail-label"><i class="fas fa-tag"></i> Tipo</span>
-            <code class="conn-detail-code">{{ feedbackType | uppercase }}</code>
-          </div>
-          <div class="conn-detail-row">
-            <span class="conn-detail-label"><i class="fas fa-clock"></i> Registro</span>
-            <span class="conn-detail-value">Ahora</span>
-          </div>
+        <div class="conn-avatar-badge"
+            [class.tone-success]="feedbackType === 'success'"
+            [class.tone-error]="feedbackType === 'error'"
+            [class.tone-info]="feedbackType === 'info'">
+            <span class="conn-avatar-ring"></span>
+            <i class="fas"
+                [class.fa-check]="feedbackType === 'success'"
+                [class.fa-times-circle]="feedbackType === 'error'"
+                [class.fa-info-circle]="feedbackType === 'info'"></i>
         </div>
+        <div class="conn-modal-body">
+            <h3 class="conn-modal-title">{{ feedbackTitle }}</h3>
+            <p class="conn-modal-subtitle">{{ feedbackMessage }}</p>
 
-        <div class="conn-modal-actions">
-          <button type="button" class="btn-conn-neutral" (click)="closeFeedback()">
-            Aceptar
-          </button>
+            <div class="conn-details-box">
+                <div class="conn-detail-row">
+                    <span class="conn-detail-label"><i class="fas fa-tag"></i> Tipo</span>
+                    <code class="conn-detail-code">{{ feedbackType | uppercase }}</code>
+                </div>
+                <div class="conn-detail-row">
+                    <span class="conn-detail-label"><i class="fas fa-clock"></i> Registro</span>
+                    <span class="conn-detail-value">Ahora</span>
+                </div>
+            </div>
+
+            <div class="conn-modal-actions">
+                <button type="button" class="btn-conn-neutral" (click)="closeFeedback()">
+                    Aceptar
+                </button>
+            </div>
         </div>
-      </div>
     </div>
-  </div>
+</div>

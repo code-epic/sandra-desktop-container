@@ -15,7 +15,6 @@ import { SdcService } from '../../core/services/sdc.service';
 import { AudioService } from '../../core/services/audio.service';
 import { AppStateService } from '../../core/services/app-state.service';
 import { ChatBubbleComponent } from './components/chat-bubble/chat-bubble.component';
-import { MiapMediaLightboxComponent } from './components/chat-bubble/miap-media-lightbox.component';
 import {
   BubbleAttachmentKind,
   ChatBubbleAttachment,
@@ -128,7 +127,7 @@ const FORENSIC_STORAGE_KEY = 'sdc_miap_forensic_log_v1';
 @Component({
   selector: 'app-miap-chat',
   standalone: true,
-  imports: [CommonModule, FormsModule, ChatBubbleComponent, MiapMediaLightboxComponent],
+  imports: [CommonModule, FormsModule, ChatBubbleComponent],
   templateUrl: './miap-chat.component.html',
   styleUrls: ['./miap-chat.component.css']
 })

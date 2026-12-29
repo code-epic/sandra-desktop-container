@@ -58,15 +58,16 @@ pub async fn get_table_columns(
 pub async fn save_app_log(state: tauri::State<'_, DbState>, log: AppLog) -> Result<(), String> {
     let conn = state.0.lock().unwrap();
 
-    // Serializar details a String si existe
-    let details_str = match &log.details {
-        Some(v) => Some(v.to_string()),
-        None => None,
-    };
+    let clean_message = crate::audit_log::redact_sensitive_text(&log.message);
+    // Serializar details a String saneado si existe
+    let details_str = log
+        .details
+        .as_ref()
+        .map(|v| crate::audit_log::redact_json_value(v).to_string());
 
     conn.execute(
         "INSERT INTO app_logs (app_id, log_type, message, details, source, user_login) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        rusqlite::params![&log.app_id, &log.log_type, &log.message, details_str, &log.source, &log.user_login],
+        rusqlite::params![&log.app_id, &log.log_type, clean_message, details_str, &log.source, &log.user_login],
     )
     .map_err(|e| e.to_string())?;
     Ok(())

@@ -152,6 +152,26 @@ export class LoggerService {
       this.logSubject.next(entry);
     });
 
+    // Escuchar eventos de seguridad y aislamiento del Sandbox Rust
+    listen("sandbox:audit-event", (event: any) => {
+      const payload = event.payload;
+      if (!payload) return;
+      const isBlocked =
+        payload.decision === "blocked" ||
+        payload.decision === "denied" ||
+        payload.decision === "error";
+      const entry: LogEntry = {
+        type: isBlocked ? "WARN" : "INFO",
+        message: `[Sandbox ${payload.category}:${payload.action}] (${payload.decision}) ${payload.target}`,
+        timestamp: payload.created_at ? new Date(payload.created_at) : new Date(),
+        app_id: payload.details?.app_id || "App.SDC",
+        source: "Rust Sandbox",
+        details: payload,
+      };
+      this.unsavedLogs.push(entry);
+      this.logSubject.next(entry);
+    });
+
     // Listen for logs from Iframe Apps (Bridge)
     window.addEventListener("message", (event) => {
       if (event.data && event.data.type === "SDC_LOG") {

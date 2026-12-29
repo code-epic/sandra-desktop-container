@@ -4,6 +4,10 @@ use tauri::{Emitter, State};
 
 // --- Data Models ---
 
+fn default_allow_lan_self_signed() -> bool {
+    true
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct SecurityConfig {
     pub id: i64,
@@ -11,6 +15,10 @@ pub struct SecurityConfig {
     pub reporting_level: Option<String>,
     pub audit_level: Option<String>,
     pub cache_enabled: bool,
+    #[serde(default)]
+    pub custom_ca_pem: Option<String>,
+    #[serde(default = "default_allow_lan_self_signed")]
+    pub allow_lan_self_signed: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -45,11 +53,15 @@ pub fn get_security_config(state: State<DbState>) -> Result<SecurityConfig, Stri
         .query_row("SELECT COUNT(*) FROM security_config", [], |row| row.get(0))
         .unwrap_or(0);
     if count == 0 {
-        conn.execute("INSERT INTO security_config (password_format_regex, reporting_level, audit_level, cache_enabled) VALUES ('^.{8,}$', 'Medium', 'Standard', 1)", []).map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO security_config (password_format_regex, reporting_level, audit_level, cache_enabled, allow_lan_self_signed) VALUES ('^.{8,}$', 'Medium', 'Standard', 1, 1)",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
     }
 
     let config = conn.query_row(
-        "SELECT id, password_format_regex, reporting_level, audit_level, cache_enabled FROM security_config LIMIT 1",
+        "SELECT id, password_format_regex, reporting_level, audit_level, cache_enabled, custom_ca_pem, COALESCE(allow_lan_self_signed, 1) FROM security_config LIMIT 1",
         [],
         |row| {
             Ok(SecurityConfig {
@@ -58,6 +70,8 @@ pub fn get_security_config(state: State<DbState>) -> Result<SecurityConfig, Stri
                 reporting_level: row.get(2)?,
                 audit_level: row.get(3)?,
                 cache_enabled: row.get(4)?,
+                custom_ca_pem: row.get(5).unwrap_or(None),
+                allow_lan_self_signed: row.get::<_, i32>(6).map(|v| v != 0).unwrap_or(true),
             })
         },
     ).map_err(|e| e.to_string())?;
@@ -67,20 +81,69 @@ pub fn get_security_config(state: State<DbState>) -> Result<SecurityConfig, Stri
 
 #[tauri::command]
 pub fn update_security_config(
+    app_handle: tauri::AppHandle,
     state: State<DbState>,
     password_format_regex: Option<String>,
     reporting_level: Option<String>,
     audit_level: Option<String>,
     cache_enabled: bool,
+    custom_ca_pem: Option<String>,
+    allow_lan_self_signed: Option<bool>,
 ) -> Result<(), String> {
-    let conn = state.0.lock().map_err(|e| e.to_string())?;
-    // We assume there's only one row, so we update the first one or logic based on ID
-    // For simplicity, just update the first row
-    conn.execute(
-        "UPDATE security_config SET password_format_regex = ?1, reporting_level = ?2, audit_level = ?3, cache_enabled = ?4 WHERE id = (SELECT id FROM security_config LIMIT 1)",
-        (password_format_regex, reporting_level, audit_level, cache_enabled),
-    )
-    .map_err(|e| e.to_string())?;
+    {
+        let conn = state.0.lock().map_err(|e| e.to_string())?;
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM security_config", [], |row| row.get(0))
+            .unwrap_or(0);
+        if count == 0 {
+            conn.execute(
+                "INSERT INTO security_config (password_format_regex, reporting_level, audit_level, cache_enabled, allow_lan_self_signed) VALUES ('^.{8,}$', 'Medium', 'Standard', 1, 1)",
+                [],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+
+        let (prev_ca, prev_lan): (Option<String>, bool) = conn
+            .query_row(
+                "SELECT custom_ca_pem, COALESCE(allow_lan_self_signed, 1) FROM security_config LIMIT 1",
+                [],
+                |r| Ok((r.get(0).unwrap_or(None), r.get::<_, i32>(1).map(|v| v != 0).unwrap_or(true))),
+            )
+            .unwrap_or((None, true));
+
+        let next_ca = match custom_ca_pem {
+            Some(ref s) if s.trim().is_empty() => None,
+            Some(s) => Some(s),
+            None => prev_ca,
+        };
+        let next_lan = allow_lan_self_signed.unwrap_or(prev_lan);
+
+        conn.execute(
+            "UPDATE security_config SET password_format_regex = ?1, reporting_level = ?2, audit_level = ?3, cache_enabled = ?4, custom_ca_pem = ?5, allow_lan_self_signed = ?6 WHERE id = (SELECT id FROM security_config LIMIT 1)",
+            rusqlite::params![
+                password_format_regex,
+                reporting_level,
+                audit_level,
+                cache_enabled,
+                next_ca,
+                next_lan
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+
+    crate::tls::bump_tls_route_epoch();
+    crate::audit_log::record_sandbox_event(
+        &app_handle,
+        "tls",
+        "update_security_config",
+        "security_config",
+        "allowed",
+        Some(serde_json::json!({
+            "allow_lan_self_signed": allow_lan_self_signed,
+            "cache_enabled": cache_enabled
+        })),
+    );
     Ok(())
 }
 

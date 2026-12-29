@@ -24,6 +24,9 @@
         <button [class.active]="activeConfigTab === 'access'" (click)="activeConfigTab = 'access'">
           <i class="fas fa-shield-alt sidebar-icon"></i> Seguridad
         </button>
+        <button [class.active]="activeConfigTab === 'sandbox'" (click)="openSandboxTab()">
+          <i class="fas fa-user-shield sidebar-icon"></i> Sandbox & TLS
+        </button>
         <button [class.active]="activeConfigTab === 'updates'" (click)="activeConfigTab = 'updates'">
           <i class="fas fa-sync-alt sidebar-icon"></i> Updates
         </button>
@@ -405,10 +408,24 @@
             <div class="help-box">
               <h4><i class="fas fa-book"></i> Referencias de Seguridad</h4>
               <ul>
-                <li>Conexión: <strong>WSS (WebSocket Secure)</strong></li>
-                <li>Encriptación: <strong>AES-256</strong></li>
-                <li>Base de Datos: <strong>SQLite Cipher</strong></li>
+                <li>Conexión: <strong>TLS 1.2+ / WSS Verificado</strong></li>
+                <li>Bóveda Local: <strong>AES-256-GCM + Derivación Interna Argon2id (Sin Llavero SO)</strong></li>
+                <li>Aislamiento: <strong>Sandbox por Aplicación + Redacción Cero-Secretos</strong></li>
               </ul>
+            </div>
+
+            <div class="help-box build-forensic-box" *ngIf="buildInfo">
+              <h4><i class="fas fa-fingerprint"></i> Huella Forense del Binario</h4>
+              <div class="forensic-grid">
+                <div><span class="f-lbl">Git Commit:</span> <code>{{ buildInfo.git_hash }}</code></div>
+                <div><span class="f-lbl">Target:</span> <code>{{ buildInfo.target_triple }}</code></div>
+                <div><span class="f-lbl">Perfil:</span> <code>{{ buildInfo.build_profile }}</code></div>
+                <div><span class="f-lbl">Tauri / Rust:</span> <code>v{{ buildInfo.tauri_version }} · {{ buildInfo.rustc_version }}</code></div>
+              </div>
+              <div class="forensic-sha" *ngIf="buildInfo.fingerprint_sha256">
+                <span class="f-lbl">SHA-256 Build ID:</span>
+                <code>{{ buildInfo.fingerprint_sha256 }}</code>
+              </div>
             </div>
 
             <div class="policies-link-section">
@@ -1013,6 +1030,112 @@
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+
+        <!-- PESTAÑA SANDBOX, TLS Y AUDITORÍA SANEADA -->
+        <div *ngIf="activeConfigTab === 'sandbox'" class="config-section fade-in">
+          <div class="sandbox-cfg-header">
+            <div>
+              <h3><i class="fas fa-user-shield"></i> Sandbox, TLS Corporativo y Auditoría</h3>
+              <p class="hint-text">Controla la verificación de certificados HTTPS/WSS, la higiene de memoria RAM y la bitácora saneada cero-secretos.</p>
+            </div>
+            <button type="button" class="btn-sandbox-sm" (click)="loadSandboxAndTlsState()" [disabled]="isSandboxLoading">
+              <i class="fas fa-sync-alt" [class.fa-spin]="isSandboxLoading"></i> Actualizar
+            </button>
+          </div>
+
+          <!-- 1. Estado TLS Activo -->
+          <div class="sandbox-panel-card">
+            <div class="sandbox-card-title">
+              <i class="fas fa-certificate"></i> Postura TLS y Certificados CA (Windows / Linux / macOS)
+            </div>
+            <div class="tls-channels-list">
+              <div class="tls-channel-item" *ngFor="let ch of tlsChannels">
+                <div class="tls-ch-left">
+                  <span class="tls-badge" [class.strict]="ch.strict_verification" [class.lan]="ch.lan_self_signed_fallback">
+                    <i class="fas" [class.fa-check-circle]="ch.strict_verification" [class.fa-network-wired]="!ch.strict_verification"></i>
+                    {{ ch.strict_verification ? 'ESTRICTO' : 'LAN LOCAL' }}
+                  </span>
+                  <code class="tls-host">{{ ch.url }}</code>
+                </div>
+                <span class="tls-mode-text">{{ ch.mode_label }}</span>
+              </div>
+            </div>
+
+            <div class="tls-probe-row">
+              <input type="text" [(ngModel)]="tlsProbeUrl" placeholder="https://servidor.corporativo.gob.ve" class="sandbox-input">
+              <button type="button" class="btn-sandbox-sm" (click)="probeTlsUrl()">
+                <i class="fas fa-search"></i> Evaluar URL
+              </button>
+            </div>
+            <div class="tls-probe-result" *ngIf="tlsProbeResult">
+              <strong>{{ tlsProbeResult.host || tlsProbeResult.url }}:</strong> {{ tlsProbeResult.mode_label }}
+              <span *ngIf="tlsProbeResult.corporate_ca_count > 0"> ({{ tlsProbeResult.corporate_ca_count }} CA cargadas)</span>
+            </div>
+
+            <label class="toggle-row" style="margin-top: 10px;">
+              <span>Permitir certificados autofirmados en red privada LAN (solo cuando no hay CA corporativa cargada)</span>
+              <input type="checkbox" [(ngModel)]="allowLanSelfSignedDraft">
+            </label>
+
+            <div class="ca-pem-editor">
+              <div class="ca-pem-header">
+                <label>Certificados Raíz CA Corporativos / mkcert (formato PEM)</label>
+                <button type="button" class="btn-sandbox-sm" (click)="importCaPemFile()">
+                  <i class="fas fa-file-import"></i> Importar .PEM / .CRT
+                </button>
+              </div>
+              <textarea [(ngModel)]="customCaPemDraft" rows="4" class="ca-pem-textarea"
+                placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"></textarea>
+            </div>
+
+            <div class="sandbox-actions-bar">
+              <button type="button" class="btn-sandbox-primary" (click)="saveTlsPolicy()">
+                <i class="fas fa-save"></i> Guardar Política TLS
+              </button>
+            </div>
+          </div>
+
+          <!-- 2. Higiene Operativa y Exportación Saneada -->
+          <div class="sandbox-panel-card">
+            <div class="sandbox-card-title">
+              <i class="fas fa-shield-virus"></i> Higiene de Memoria y Reportes Saneados
+            </div>
+            <div class="sandbox-ops-grid">
+              <button type="button" class="btn-sandbox-op" (click)="lockMemoryVault()">
+                <i class="fas fa-lock"></i> Bloquear Bóveda RAM
+              </button>
+              <button type="button" class="btn-sandbox-op" (click)="purgeEphemeralSandbox()">
+                <i class="fas fa-broom"></i> Purgar Datos Efímeros
+              </button>
+              <button type="button" class="btn-sandbox-op accent" (click)="exportSanitizedAuditReport('json')" [disabled]="isExportingAudit">
+                <i class="fas fa-file-code"></i> Exportar Auditoría (JSON)
+              </button>
+              <button type="button" class="btn-sandbox-op accent" (click)="exportSanitizedAuditReport('text')" [disabled]="isExportingAudit">
+                <i class="fas fa-file-alt"></i> Exportar Auditoría (TXT)
+              </button>
+            </div>
+          </div>
+
+          <!-- 3. Bitácora del Sandbox -->
+          <div class="sandbox-panel-card">
+            <div class="sandbox-card-title">
+              <i class="fas fa-clipboard-check"></i> Eventos Recientes del Sandbox ({{ sandboxAuditEvents.length }})
+            </div>
+            <div class="sandbox-audit-list" *ngIf="sandboxAuditEvents.length > 0; else emptySandboxAudit">
+              <div class="sandbox-audit-row" *ngFor="let ev of sandboxAuditEvents">
+                <span class="audit-decision" [class.blocked]="ev.decision === 'blocked' || ev.decision === 'denied'">
+                  {{ ev.decision }}
+                </span>
+                <span class="audit-cat">{{ ev.category }}:{{ ev.action }}</span>
+                <code class="audit-target" [title]="ev.target">{{ ev.target }}</code>
+                <span class="audit-ts">{{ ev.created_at | slice:11:19 }}</span>
+              </div>
+            </div>
+            <ng-template #emptySandboxAudit>
+              <p class="hint-text" style="margin: 6px 0 0;">Sin incidencias registradas en esta sesión.</p>
+            </ng-template>
           </div>
         </div>
 

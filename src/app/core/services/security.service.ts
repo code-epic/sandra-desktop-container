@@ -56,6 +56,28 @@ export interface SecurityConfig {
     reporting_level: string;
     audit_level: string;
     cache_enabled: boolean;
+    custom_ca_pem?: string | null;
+    allow_lan_self_signed?: boolean;
+}
+
+export interface TlsChannelAssessment {
+    url: string;
+    host: string;
+    is_https: boolean;
+    strict_verification: boolean;
+    corporate_ca_count: number;
+    lan_self_signed_fallback: boolean;
+    mode_label: string;
+}
+
+export interface SandboxAuditEntry {
+    id?: number;
+    category: string;
+    action: string;
+    target: string;
+    decision: string;
+    details?: any;
+    created_at: string;
 }
 
 export interface ProxyRoute {
@@ -278,14 +300,38 @@ export class SecurityService {
     }
 
     async updateSecurityConfig(config: Partial<SecurityConfig>) {
-        // Rust args: password_format_regex, reporting_level, audit_level, cache_enabled
-        // Tauri auto-converts camelCase keys to snake_case args
         return invoke('update_security_config', {
             passwordFormatRegex: config.password_format_regex,
             reportingLevel: config.reporting_level,
             auditLevel: config.audit_level,
-            cacheEnabled: config.cache_enabled
+            cacheEnabled: config.cache_enabled ?? true,
+            customCaPem: config.custom_ca_pem,
+            allowLanSelfSigned: config.allow_lan_self_signed
         });
+    }
+
+    async getTlsStatus(): Promise<TlsChannelAssessment[]> {
+        return invoke<TlsChannelAssessment[]>('get_tls_status');
+    }
+
+    async assessTlsUrl(url: string): Promise<TlsChannelAssessment> {
+        return invoke<TlsChannelAssessment>('assess_tls_url', { url });
+    }
+
+    async listSandboxAuditEvents(limit = 60): Promise<SandboxAuditEntry[]> {
+        return invoke<SandboxAuditEntry[]>('list_sandbox_audit_events', { limit });
+    }
+
+    async exportSanitizedAudit(format: 'json' | 'text' = 'json', limit = 1500): Promise<string> {
+        return invoke<string>('export_sanitized_audit', { format, limit });
+    }
+
+    async purgeSandboxEphemeral(): Promise<void> {
+        await invoke('purge_sandbox_ephemeral');
+    }
+
+    async lockVaultSession(): Promise<void> {
+        await invoke('lock_vault_session');
     }
 
     // --- Proxy Routes ---

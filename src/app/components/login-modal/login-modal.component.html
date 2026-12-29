@@ -13,7 +13,7 @@
       <i class="fas" *ngIf="!showConnectionSelector && !isVoiceGreetingActive && isFaceIdActive && !showTotpSection"
         [class.fa-triangle-exclamation]="isFaceUnrecognized"
         [class.fa-circle-check]="!!pendingBiometricCredentials && !isFaceUnrecognized"
-        [class.fa-face-viewfinder]="!isFaceUnrecognized && !pendingBiometricCredentials"></i>
+        [class.fa-user-shield]="!isFaceUnrecognized && !pendingBiometricCredentials"></i>
       <i class="fas" *ngIf="!showConnectionSelector && !isVoiceGreetingActive && !isFaceIdActive && !showTotpSection"
         [class.fa-fingerprint]="!verifying"
         [class.fa-circle-notch]="verifying && !verified"
@@ -103,12 +103,12 @@
           <i class="fas"
             [class.fa-triangle-exclamation]="isFaceUnrecognized"
             [class.fa-circle-check]="!!pendingBiometricCredentials && !isFaceUnrecognized"
-            [class.fa-face-viewfinder]="!isFaceUnrecognized && !pendingBiometricCredentials"></i>
+            [class.fa-shield-alt]="!isFaceUnrecognized && !pendingBiometricCredentials"></i>
           <span>{{ isFaceUnrecognized ? 'NO REGISTRADO' : (pendingBiometricCredentials ? 'IDENTIDAD LISTA' : 'BIOMETRÍA LIGERA') }}</span>
         </div>
 
-        <h3 class="login-title" [class.text-danger]="isFaceUnrecognized">
-          {{ isFaceUnrecognized ? 'Rostro No Reconocido' : 'Verificación Facial' }}
+        <h3 class="login-title" [class.text-danger]="isFaceUnrecognized" [class.text-emerald]="!!pendingBiometricCredentials && !isFaceUnrecognized">
+          {{ isFaceUnrecognized ? 'Rostro No Reconocido' : (pendingBiometricCredentials ? 'Identidad Verificada' : 'Verificación Facial') }}
         </h3>
         <p class="login-subtitle" [class.text-danger-sub]="isFaceUnrecognized">
           {{ faceScanStatus }}
@@ -192,8 +192,8 @@
         </p>
       </div>
 
-      <!-- COMPONENTE COMPARTIDO DE RETO CAPTCHA SANDRA (Activo tanto en Login Manual como en Face ID) -->
-      <div class="login-challenge-region" *ngIf="!showTotpSection && !verifying && !isVoiceGreetingActive">
+      <!-- COMPONENTE COMPARTIDO DE RETO CAPTCHA SANDRA (En Login Manual, o en Face ID solo tras reconocer el rostro) -->
+      <div class="login-challenge-region" *ngIf="(!isFaceIdActive || !!pendingBiometricCredentials) && !showTotpSection && !verifying && !isVoiceGreetingActive">
         <app-challenge-box
           [ip]="ipAddress"
           [port]="port"
@@ -232,7 +232,7 @@
 
         <div class="login-switch-row" *ngIf="!isFaceIdActive && isFaceIdAvailable">
           <button type="button" class="btn-trigger-faceid" (click)="toggleFaceIdMode(true)">
-            <i class="fas fa-face-viewfinder"></i> Acceder con Reconocimiento Facial
+            <i class="fas fa-camera"></i> Acceder con Reconocimiento Facial
           </button>
         </div>
 

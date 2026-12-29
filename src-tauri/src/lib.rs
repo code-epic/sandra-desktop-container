@@ -1,10 +1,15 @@
+pub mod audit_log;
 pub mod commands;
 pub mod crypto;
+pub mod menu;
 pub mod miap_channel;
 pub mod proxy;
 pub mod remote_control;
+pub mod sandbox;
+pub mod secret_vault;
 pub mod sha256;
 pub mod storage;
+pub mod tls;
 
 use crate::storage::DbState;
 use std::sync::Mutex;
@@ -45,18 +50,29 @@ pub fn run() {
         //     Ok(())
         // })
         .plugin(tauri_plugin_fs::init())
-        // .register_uri_scheme_protocol("sandra-app", |app_handle, request| {
-        //     println!("🚀 [Tauri] Procesando solicitud...");
-        //     proxy_handler::handle_request(app_handle.app_handle(), &request)
-        // })
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(main) = app.get_webview_window("main") {
+                let _ = main.show();
+                let _ = main.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_store::Builder::new().build())
+        .plugin(
+            tauri_plugin_log::Builder::new()
+                .level(tauri_plugin_log::log::LevelFilter::Info)
+                .build(),
+        )
         .setup(move |app| {
             let conn = storage::initialize_db(&app.handle()).expect("Error al inicializar SQLite");
+            tls::register_app_handle(app.handle().clone());
+            menu::build_native_menu(&app.handle())?;
+            secret_vault::init_vault_context(app.handle().path().app_data_dir()?, Some(app.handle().clone()));
             app.manage(DbState(Mutex::new(conn)));
             app.manage(ConnectionTask(Mutex::new(None)));
             app.manage(WsStatus(Mutex::new("disconnected".to_string())));
@@ -90,10 +106,21 @@ pub fn run() {
 
             Ok(())
         })
+        .plugin(sandbox::sandbox_plugin())
+        .on_menu_event(|app, event| {
+            menu::handle_menu_event(app, event.id().as_ref());
+        })
         .invoke_handler(tauri::generate_handler![
             commands::monitor::get_system_telemetry,
             commands::system::get_network_info,
             commands::system::get_build_info,
+            audit_log::export_sanitized_audit,
+            audit_log::list_sandbox_audit_events,
+            tls::get_tls_status,
+            tls::assess_tls_url,
+            sandbox::create_isolated_child_webview,
+            sandbox::purge_sandbox_ephemeral,
+            sandbox::lock_vault_session,
             commands::system::remote_reboot,
             commands::system::export_database,
             commands::system::reset_database,
@@ -104,6 +131,10 @@ pub fn run() {
             commands::apps::delete_app_repo,
             commands::apps::verify_app_installed,
             commands::apps::check_app_url_reachable,
+            commands::apps::probe_private_app_certificate,
+            commands::apps::parse_local_certificate_blob,
+            commands::apps::list_sandra_server_certificates,
+            commands::apps::download_sandra_server_certificate,
             commands::apps::get_all_apps,
             commands::apps::create_app,
             commands::apps::update_app,
@@ -118,6 +149,9 @@ pub fn run() {
             commands::connections::save_setup_data,
             commands::connections::get_local_ip,
             commands::connections::verify_connection_status,
+            commands::connections::scan_connection_ports,
+            commands::connections::trace_connection_route,
+            commands::connections::probe_miap_hello,
             commands::connections::save_connection,
             commands::connections::get_connections,
             commands::connections::delete_connection,
@@ -274,6 +308,19 @@ pub fn run() {
             commands::keys::keys_list_storage_drives,
             commands::keys::keys_transfer_to_external_drive
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app_handle, event| {
+            if matches!(event, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
+                sandbox::cleanup_ephemeral_state(app_handle);
+                audit_log::record_sandbox_event(
+                    app_handle,
+                    "sandbox",
+                    "shutdown_cleanup",
+                    "session",
+                    "allowed",
+                    Some(serde_json::json!({ "vault_cache": "purged", "ephemeral_webviews": "cleared" })),
+                );
+            }
+        });
 }

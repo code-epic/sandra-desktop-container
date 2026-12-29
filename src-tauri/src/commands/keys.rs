@@ -2269,7 +2269,7 @@ pub fn keys_external_import(
         "INSERT INTO external_keys (label, key_tag, dek_hex)
          VALUES (?1, ?2, ?3)
          ON CONFLICT(key_tag) DO UPDATE SET label = excluded.label, dek_hex = excluded.dek_hex",
-        rusqlite::params![final_label, key_tag, dek_hex],
+        rusqlite::params![final_label, key_tag, crate::secret_vault::encrypt_field(&dek_hex).unwrap_or(dek_hex)],
     )
     .map_err(|e| e.to_string())?;
 
@@ -2313,7 +2313,7 @@ pub fn keys_external_test_decrypt(
                 .map_err(|e| e.to_string())?;
             let rows = stmt
                 .query_map([kid], |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, crate::secret_vault::decrypt_field(&row.get::<_, String>(3)?)))
                 })
                 .map_err(|e| e.to_string())?;
             rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?
@@ -2323,7 +2323,7 @@ pub fn keys_external_test_decrypt(
                 .map_err(|e| e.to_string())?;
             let rows = stmt
                 .query_map([], |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, crate::secret_vault::decrypt_field(&row.get::<_, String>(3)?)))
                 })
                 .map_err(|e| e.to_string())?;
             rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?
@@ -2712,7 +2712,7 @@ pub fn keys_transfer_to_external_drive(
                 Ok(serde_json::json!({
                     "label": row.get::<_, String>(0)?,
                     "key_tag": row.get::<_, String>(1)?,
-                    "dek_hex": row.get::<_, String>(2)?,
+                    "dek_hex": crate::secret_vault::decrypt_field(&row.get::<_, String>(2)?),
                     "created_at": row.get::<_, String>(3)?,
                 }))
             }) {

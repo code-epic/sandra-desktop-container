@@ -1,5 +1,4 @@
 use futures_util::{SinkExt, StreamExt};
-use native_tls::TlsConnector;
 use reqwest::Client;
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
@@ -135,7 +134,11 @@ fn resolve_current_jwt(app_handle: &AppHandle, config: &WsConnectionConfig) -> O
                 .flatten()
             };
 
-            if let Some(j) = db_jwt.map(|s| s.trim().to_string()).filter(|s| s.len() > 20 && s.contains('.')) {
+            let decrypted_jwt = crate::secret_vault::decrypt_opt_field(db_jwt);
+            if let Some(j) = decrypted_jwt
+                .map(|s| s.trim().to_string())
+                .filter(|s| s.len() > 20 && s.contains('.'))
+            {
                 return Some(j);
             }
         }
@@ -282,15 +285,17 @@ fn build_ws_candidates(config: &WsConnectionConfig) -> Vec<(&'static str, String
 }
 
 pub async fn start_remote_listener(config: WsConnectionConfig, app_handle: AppHandle) {
-    let mut tls_builder = TlsConnector::builder();
-    tls_builder.danger_accept_invalid_certs(true);
-    tls_builder.min_protocol_version(Some(native_tls::Protocol::Tlsv12));
-
-    let connector = Connector::NativeTls(tls_builder.build().unwrap());
-    let http_client = Client::builder()
-        .danger_accept_invalid_certs(true)
-        .timeout(Duration::from_secs(10))
-        .build()
+    let seed_port = config.wss_port.unwrap_or(config.api_port);
+    let seed_host = config
+        .wss_host
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&config.api_host);
+    let ws_seed_host = format!("{}:{}", seed_host, seed_port);
+    let connector = crate::tls::build_ws_connector(None, &ws_seed_host)
+        .unwrap_or_else(|_| Connector::NativeTls(native_tls::TlsConnector::builder().build().unwrap()));
+    let http_seed_url = format!("https://{}/", ws_seed_host);
+    let http_client = crate::tls::build_async_client(None, &http_seed_url, Duration::from_secs(10))
         .unwrap_or_else(|_| Client::new());
 
     let mut attempt_count: u32 = 0;

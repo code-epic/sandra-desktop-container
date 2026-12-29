@@ -64,9 +64,8 @@ pub async fn process_and_upload(
     }
 
     // 5. Enviar Multipart adaptado al backend Go (WPanel.SubirArchivos)
-    let client = reqwest::Client::builder()
-        .danger_accept_invalid_certs(true)
-        .build()
+    let url = format!("https://{}:{}/{}", ip, port, endpoint);
+    let client = crate::tls::build_async_client(None, &url, std::time::Duration::from_secs(120))
         .map_err(|e| format!("Client error: {}", e))?;
 
     let mut file_name = std::path::Path::new(&file_path)
@@ -109,7 +108,6 @@ pub async fn process_and_upload(
         serde_json::json!({ "loaded": 50, "total": 100, "percent": 50 }),
     );
 
-    let url = format!("https://{}:{}/{}", ip, port, endpoint);
     let res = client
         .post(&url)
         .headers(headers)

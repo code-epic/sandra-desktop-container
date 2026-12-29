@@ -2,10 +2,54 @@
    Storage / DB Modal — Premium
    ============================== */
 
+.sdc-db-card {
+  max-width: 560px;
+}
+
+.db-summary-pills {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.db-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: #f0f9ff;
+  color: #0369a1;
+  border: 1px solid #bae6fd;
+}
+
 .db-modal-body {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  text-align: left;
+  margin-bottom: 14px;
+  padding: 10px;
+  border-radius: 14px;
+  background: rgba(248, 250, 252, 0.85);
+  border: 1px solid #e2e8f0;
+}
+
+:host-context(body.theme-oscuro) .db-modal-body,
+:host-context(body.theme-verde-mate) .db-modal-body {
+  background: rgba(15, 23, 42, 0.45);
+  border-color: rgba(148, 163, 184, 0.2);
+}
+
+:host-context(body.theme-oscuro) .db-pill,
+:host-context(body.theme-verde-mate) .db-pill {
+  background: rgba(14, 165, 233, 0.16);
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.35);
 }
 
 /* Header de sección */

@@ -21,8 +21,7 @@
         "maximized": true,
         "visible": false,
         "minWidth": 1024,
-        "minHeight": 768,
-        "additionalBrowserArgs": "--ignore-certificate-errors"
+        "minHeight": 768
       },
       {
         "width": 750,
@@ -32,12 +31,11 @@
         "label": "splashscreen",
         "center": true,
         "transparent": true,
-        "alwaysOnTop": true,
-        "additionalBrowserArgs": "--ignore-certificate-errors"
+        "alwaysOnTop": true
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self' sandra-app: data: blob: https: http://127.0.0.1:* http://localhost:*; script-src 'self' 'unsafe-inline' 'unsafe-eval' sandra-app: http://127.0.0.1:* http://localhost:*; style-src 'self' 'unsafe-inline' https: data: sandra-app: http://127.0.0.1:* http://localhost:*; img-src 'self' data: blob: https: http: sandra-app:; font-src 'self' data: blob: https: sandra-app: http://127.0.0.1:* http://localhost:*; media-src 'self' data: blob: https: sandra-app: http://127.0.0.1:* http://localhost:*; worker-src 'self' blob: sandra-app:; connect-src 'self' sandra-app: https: http: wss: ws:; frame-src 'self' sandra-app: https: http:; object-src 'none'; base-uri 'self'; form-action 'self'"
     }
   },
   "bundle": {
