@@ -56,3 +56,6 @@ build_macos.sh
 *.key
 credentials.json
 secrets/*
+
+# --- GRAPHIFY CACHE & ARTIFACTS ---
+graphify-out/

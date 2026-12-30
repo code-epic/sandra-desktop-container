@@ -2992,7 +2992,34 @@ input:checked+.slider {
 
 .template-combo-v24 {
   min-width: 150px;
-  max-width: 200px;
+  max-width: 220px;
+}
+
+.btn-clear-workflow-v24 {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-left: 4px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgba(100, 116, 139, 0.12);
+  color: #475569;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.btn-clear-workflow-v24:hover {
+  background: rgba(239, 68, 68, 0.14);
+  color: #dc2626;
+}
+
+.btn-clear-workflow-v24 i {
+  margin-right: 0 !important;
+  font-size: 0.7rem;
 }
 
 /* Allow the select within the fluid combo to use the space */
@@ -5357,15 +5384,17 @@ input:checked+.slider {
   background: #ffffff;
   box-shadow: 0 8px 28px rgba(15, 23, 42, 0.12);
   border: 1px solid #cbd5e1;
+  position: relative;
 }
 
-.doc-sheet-wrapper.page-letter { max-width: 816px; }
-.doc-sheet-wrapper.page-a4 { max-width: 794px; }
-.doc-sheet-wrapper.page-legal { max-width: 816px; }
+.doc-sheet-wrapper.page-letter { max-width: 880px; }
+.doc-sheet-wrapper.page-a4 { max-width: 850px; }
+.doc-sheet-wrapper.page-legal { max-width: 880px; }
 .doc-sheet-wrapper.page-fluid { max-width: 100%; }
 
 .doc-header-zone,
 .doc-footer-zone {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -5373,6 +5402,45 @@ input:checked+.slider {
   padding-top: 10px;
   padding-bottom: 10px;
   background: #f8fafc;
+}
+
+.doc-zone-badge {
+  position: absolute;
+  top: 4px;
+  right: 8px;
+  font-size: 0.6rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: #64748b;
+  background: #e2e8f0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  pointer-events: none;
+}
+
+.doc-header-editable,
+.doc-footer-editable {
+  flex: 1;
+  min-height: 26px;
+  outline: none;
+  font-size: 0.82rem;
+  color: #334155;
+  line-height: 1.45;
+}
+
+.doc-header-editable:focus,
+.doc-footer-editable:focus {
+  background: #ffffff;
+  border-radius: 6px;
+  box-shadow: 0 0 0 2px rgba(22, 163, 74, 0.18);
+  padding: 4px 8px;
+}
+
+.doc-header-editable:empty:before,
+.doc-footer-editable:empty:before {
+  content: attr(placeholder);
+  color: #94a3b8;
 }
 
 .doc-header-zone {
@@ -5619,7 +5687,7 @@ input:checked+.slider {
   background: #e2e8f0;
   border-radius: 12px;
   margin: 8px 1.2rem 12px;
-  padding: 22px 24px !important;
+  padding: 18px 26px 24px 66px !important;
   border: 1px solid #cbd5e1;
 }
 
@@ -5715,7 +5783,7 @@ input:checked+.slider {
 }
 
 .rich-textarea.page-letter {
-  max-width: 816px;
+  max-width: 880px;
   min-height: 1056px;
   margin: 0 auto;
   border: none;
@@ -5723,7 +5791,7 @@ input:checked+.slider {
 }
 
 .rich-textarea.page-a4 {
-  max-width: 794px;
+  max-width: 850px;
   min-height: 1123px;
   margin: 0 auto;
   border: none;
@@ -5731,7 +5799,7 @@ input:checked+.slider {
 }
 
 .rich-textarea.page-legal {
-  max-width: 816px;
+  max-width: 880px;
   min-height: 1344px;
   margin: 0 auto;
   border: none;

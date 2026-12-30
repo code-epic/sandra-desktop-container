@@ -29,10 +29,11 @@ export interface ContextActionPayload {
   template: `
     <!-- 1. FLOATING MINI-TOOLBAR (Estilo Microsoft Word 365 al seleccionar texto) -->
     <div
+      #miniEl
       class="sdc-floating-mini-toolbar"
       *ngIf="miniToolbar.visible && !menu.visible"
-      [style.left.px]="miniToolbar.x"
-      [style.top.px]="miniToolbar.y"
+      [style.left.px]="miniPosX"
+      [style.top.px]="miniPosY"
       (pointerdown)="preventSelectionLoss($event)">
       <button
         type="button"
@@ -554,16 +555,23 @@ export class SmartContextMenuComponent implements OnChanges {
   @Output() closed = new EventEmitter<void>();
 
   @ViewChild('menuEl') menuRef?: ElementRef<HTMLElement>;
+  @ViewChild('miniEl') miniRef?: ElementRef<HTMLElement>;
 
   positionedX = 0;
   positionedY = 0;
+  miniPosX = 0;
+  miniPosY = 0;
 
   ngOnChanges(changes: SimpleChanges): void {
     if (changes['menu'] && this.menu.visible) {
       this.positionedX = this.menu.x;
       this.positionedY = this.menu.y;
-      // Auto-flip tras medir dimensiones reales en el viewport
       setTimeout(() => this.clampAndFlipToViewport(), 0);
+    }
+    if (changes['miniToolbar'] && this.miniToolbar.visible) {
+      this.miniPosX = this.miniToolbar.x;
+      this.miniPosY = this.miniToolbar.y;
+      setTimeout(() => this.alignMiniToolbarToContainer(), 0);
     }
   }
 
@@ -591,24 +599,41 @@ export class SmartContextMenuComponent implements OnChanges {
     }
   }
 
+  private getContainingBlockOffset(el?: HTMLElement): { left: number; top: number } {
+    const parent = el?.offsetParent as HTMLElement | null;
+    if (!parent || parent === document.body || parent === document.documentElement) {
+      return { left: 0, top: 0 };
+    }
+    const r = parent.getBoundingClientRect();
+    return { left: r.left, top: r.top };
+  }
+
+  private alignMiniToolbarToContainer(): void {
+    const el = this.miniRef?.nativeElement;
+    const off = this.getContainingBlockOffset(el);
+    this.miniPosX = Math.max(8, this.miniToolbar.x - off.left);
+    this.miniPosY = Math.max(8, this.miniToolbar.y - off.top);
+  }
+
   private clampAndFlipToViewport(): void {
     const el = this.menuRef?.nativeElement;
+    const off = this.getContainingBlockOffset(el);
     const w = el?.offsetWidth || 256;
     const h = el?.offsetHeight || 310;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
 
-    let nx = this.menu.x;
-    let ny = this.menu.y;
+    let vx = this.menu.x;
+    let vy = this.menu.y;
 
-    if (nx + w > vw - 12) {
-      nx = Math.max(12, this.menu.x - w);
+    if (vx + w > vw - 12) {
+      vx = Math.max(12, this.menu.x - w);
     }
-    if (ny + h > vh - 12) {
-      ny = Math.max(12, this.menu.y - h);
+    if (vy + h > vh - 12) {
+      vy = Math.max(12, this.menu.y - h);
     }
 
-    this.positionedX = Math.max(10, nx);
-    this.positionedY = Math.max(10, ny);
+    this.positionedX = Math.max(8, vx - off.left);
+    this.positionedY = Math.max(8, vy - off.top);
   }
 }

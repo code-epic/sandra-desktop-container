@@ -113,38 +113,35 @@
                   <span class="hf-tag">
                     {{ sheet.isFirstPage && layout.headerFirstPageDifferent ? 'Encabezado 1ª Pág.' : 'Encabezado' }}
                   </span>
-                  <input
-                    *ngIf="sheet.isFirstPage && layout.headerFirstPageDifferent"
-                    type="text"
-                    class="hf-inline-input"
-                    [(ngModel)]="layout.headerFirstPageText"
-                    (ngModelChange)="onHeaderFooterTextChange()"
-                    (keydown.escape)="closeHeaderFooterEdit()"
-                    (keydown.enter)="closeHeaderFooterEdit()"
-                    placeholder="Encabezado de primera página..." />
-                  <input
-                    *ngIf="!(sheet.isFirstPage && layout.headerFirstPageDifferent)"
-                    type="text"
-                    class="hf-inline-input"
-                    [(ngModel)]="layout.headerText"
-                    (ngModelChange)="onHeaderFooterTextChange()"
-                    (keydown.escape)="closeHeaderFooterEdit()"
-                    (keydown.enter)="closeHeaderFooterEdit()"
-                    placeholder="Escriba el encabezado institucional..." />
+                  <div
+                    #hfHeaderRich
+                    contenteditable="true"
+                    class="hf-rich-editor"
+                    (input)="onHfRichInput('header', sheet.isFirstPage && layout.headerFirstPageDifferent, hfHeaderRich.innerHTML)"
+                    [innerHTML]="getHfInitialHtml('header', sheet.isFirstPage && layout.headerFirstPageDifferent)"
+                    placeholder="Edite cabecera (títulos, tablas, imágenes)...">
+                  </div>
+                  <div class="hf-mini-tools">
+                    <button type="button" (pointerdown)="$event.preventDefault()" (click)="hfExec('bold')" title="Negrita"><b>B</b></button>
+                    <button type="button" (pointerdown)="$event.preventDefault()" (click)="hfExec('h3')" title="Título">H3</button>
+                    <button type="button" (pointerdown)="$event.preventDefault()" (click)="hfExec('alignCenter')" title="Centrar"><i class="fas fa-align-center"></i></button>
+                    <button type="button" (pointerdown)="$event.preventDefault()" (click)="hfExec('table')" title="Insertar tabla 1×2"><i class="fas fa-table"></i></button>
+                    <button type="button" (pointerdown)="$event.preventDefault()" (click)="hfExec('image')" title="Insertar imagen"><i class="fas fa-image"></i></button>
+                  </div>
                   <label class="hf-check">
                     <input
                       type="checkbox"
                       [(ngModel)]="layout.headerFirstPageDifferent"
                       (ngModelChange)="onHeaderFooterTextChange()" />
-                    1ª pág. dif.
+                    1ª pág.
                   </label>
                   <button type="button" class="hf-done-btn" (click)="closeHeaderFooterEdit()">Listo</button>
                 </div>
               </ng-container>
               <ng-template #headerReadView>
-                <span class="hf-rendered-text" *ngIf="layout.headerEnabled">
-                  {{ sheet.isFirstPage && layout.headerFirstPageDifferent ? layout.headerFirstPageText : layout.headerText }}
-                </span>
+                <div class="hf-rendered-rich" *ngIf="layout.headerEnabled"
+                  [innerHTML]="getHfSafeHtml(sheet.isFirstPage && layout.headerFirstPageDifferent ? layout.headerFirstPageText : layout.headerText)">
+                </div>
                 <span class="hf-hover-hint" *ngIf="!layout.headerEnabled">Doble clic para añadir encabezado</span>
               </ng-template>
             </div>
@@ -174,14 +171,21 @@
               <ng-container *ngIf="editingHeaderFooter === 'footer'; else footerReadView">
                 <div class="hf-edit-box" (click)="$event.stopPropagation()">
                   <span class="hf-tag">Pie de página</span>
-                  <input
-                    type="text"
-                    class="hf-inline-input"
-                    [(ngModel)]="layout.footerText"
-                    (ngModelChange)="onHeaderFooterTextChange()"
-                    (keydown.escape)="closeHeaderFooterEdit()"
-                    (keydown.enter)="closeHeaderFooterEdit()"
-                    placeholder="Texto de pie de página..." />
+                  <div
+                    #hfFooterRich
+                    contenteditable="true"
+                    class="hf-rich-editor"
+                    (input)="onHfRichInput('footer', false, hfFooterRich.innerHTML)"
+                    [innerHTML]="getHfInitialHtml('footer', false)"
+                    placeholder="Edite pie de página (títulos, tablas, imágenes)...">
+                  </div>
+                  <div class="hf-mini-tools">
+                    <button type="button" (pointerdown)="$event.preventDefault()" (click)="hfExec('bold')" title="Negrita"><b>B</b></button>
+                    <button type="button" (pointerdown)="$event.preventDefault()" (click)="hfExec('h3')" title="Título">H3</button>
+                    <button type="button" (pointerdown)="$event.preventDefault()" (click)="hfExec('alignCenter')" title="Centrar"><i class="fas fa-align-center"></i></button>
+                    <button type="button" (pointerdown)="$event.preventDefault()" (click)="hfExec('table')" title="Insertar tabla 1×2"><i class="fas fa-table"></i></button>
+                    <button type="button" (pointerdown)="$event.preventDefault()" (click)="hfExec('image')" title="Insertar imagen"><i class="fas fa-image"></i></button>
+                  </div>
                   <label class="hf-check">
                     <input
                       type="checkbox"
@@ -193,7 +197,7 @@
                 </div>
               </ng-container>
               <ng-template #footerReadView>
-                <span class="hf-rendered-text">{{ layout.footerEnabled ? layout.footerText : '' }}</span>
+                <div class="hf-rendered-rich" *ngIf="layout.footerEnabled" [innerHTML]="getHfSafeHtml(layout.footerText)"></div>
                 <span class="hf-page-num" *ngIf="layout.footerShowPageNumbers && layout.footerEnabled">
                   Página {{ sheet.pageNumber }} de {{ totalPages }}
                 </span>
@@ -228,6 +232,14 @@
                 (click)="insertPageAtBoundary(sheet.pageNumber, $event)"
                 title="Insertar una página nueva aquí (Ctrl+Enter)">
                 <i class="fas fa-plus"></i> Nueva página
+              </button>
+              <button
+                type="button"
+                class="gap-add-page-pill danger"
+                (pointerdown)="$event.preventDefault(); $event.stopPropagation()"
+                (click)="deletePageAtBoundary(sheet.pageNumber + 1, $event)"
+                title="Eliminar salto de página">
+                <i class="fas fa-trash-alt"></i> Eliminar página
               </button>
             </div>
           </div>

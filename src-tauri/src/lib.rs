@@ -32,7 +32,21 @@ pub fn run() {
     tauri::Builder::default()
         // .plugin(tauri_plugin_fs::init())
         .register_uri_scheme_protocol("sandra-app", |app_handle, request| {
-            proxy::handle_request(app_handle.app_handle(), &request)
+            let ah = app_handle.app_handle().clone();
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                proxy::handle_request(&ah, &request)
+            })) {
+                Ok(resp) => resp,
+                Err(_) => {
+                    eprintln!("❌ [sandra-app] Panic capturado en url_scheme_handler para {:?}", request.uri());
+                    tauri::http::Response::builder()
+                        .status(500)
+                        .header("Content-Type", "text/plain")
+                        .header("Access-Control-Allow-Origin", "*")
+                        .body(b"Internal proxy handler error".to_vec())
+                        .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+                }
+            }
         })
         // .plugin(tauri_plugin_shell::init())
         // .plugin(tauri_plugin_dialog::init())
@@ -119,6 +133,7 @@ pub fn run() {
             tls::get_tls_status,
             tls::assess_tls_url,
             sandbox::create_isolated_child_webview,
+            sandbox::dispatch_child_webview_context,
             sandbox::purge_sandbox_ephemeral,
             sandbox::lock_vault_session,
             commands::system::remote_reboot,

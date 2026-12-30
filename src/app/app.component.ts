@@ -1602,8 +1602,13 @@ export class AppComponent implements OnInit, DoCheck {
       rawUrl = `${protocolBase}/limitless-proxy/${appId}/?target=${target}`;
       // console.log(`🚀 [Limitless Nav] Opening ${appData.name} -> ${rawUrl}`);
     }
-    // 3. Modo "Navegador Libre" (Apertura como Native Child Webview)
-    else if (appData.is_external_browser) {
+    // 3. Modo "Navegador Libre" (Apertura como Native Child Webview; también para puertos locales cross-origin como localhost:4301)
+    else if (
+      appData.is_external_browser ||
+      (targetUrl &&
+        !appData.is_proxy_required &&
+        this.isCrossOriginLocalPortUrl(targetUrl))
+    ) {
       if (!targetUrl) {
         this.showModal(
           "Error de Configuración",
@@ -1635,7 +1640,10 @@ export class AppComponent implements OnInit, DoCheck {
           const isolatedHandle = await Webview.getByLabel(webviewId);
           if (isolatedHandle) {
             this.activeNativeWebviews[appData.id.toString()] = isolatedHandle;
-            setTimeout(() => this.syncNativeWebviews(), 1200);
+            setTimeout(() => {
+              this.syncNativeWebviews();
+              void this.sendContextToNativeWebview(webviewId);
+            }, 1200);
             return;
           }
         } catch (err) {
@@ -1652,7 +1660,10 @@ export class AppComponent implements OnInit, DoCheck {
 
         webview.once("tauri://created", () => {
           this.activeNativeWebviews[appData.id.toString()] = webview;
-          setTimeout(() => this.syncNativeWebviews(), 1200);
+          setTimeout(() => {
+            this.syncNativeWebviews();
+            void this.sendContextToNativeWebview(webviewId);
+          }, 1200);
         });
 
         webview.once("tauri://error", () => {
@@ -1772,6 +1783,68 @@ export class AppComponent implements OnInit, DoCheck {
         });
       },
     );
+
+    await listen<{
+      dataUrl?: string;
+      mimeType?: string;
+      fragment?: string;
+      url?: string;
+      title?: string;
+    }>("sandbox:open-tab", (event) => {
+      this.zone.run(() => {
+        const p = event.payload || {};
+        if (p.dataUrl && p.dataUrl.startsWith("data:")) {
+          try {
+            const commaIdx = p.dataUrl.indexOf(",");
+            if (commaIdx === -1) return;
+            const header = p.dataUrl.slice(5, commaIdx);
+            const base64 = p.dataUrl.slice(commaIdx + 1);
+            const mimeFromHeader = header.split(";")[0] || "";
+            const mimeType = p.mimeType || mimeFromHeader || "application/pdf";
+            const byteChars = atob(base64);
+            const byteNums = new Uint8Array(byteChars.length);
+            for (let i = 0; i < byteChars.length; i++) {
+              byteNums[i] = byteChars.charCodeAt(i);
+            }
+            const blob = new Blob([byteNums], { type: mimeType });
+            const localUrl = URL.createObjectURL(blob) + (p.fragment || "");
+            const safeUrl = this.sanitizer.bypassSecurityTrustResourceUrl(localUrl);
+            const isPdf = mimeType.toLowerCase().includes("pdf");
+            const tabId = "tab-doc-" + Date.now();
+
+            this.appState.addTab({
+              id: tabId,
+              name: (p.title || (isPdf ? "Documento PDF" : "Archivo")).slice(0, 48),
+              icon: isPdf ? "fas fa-file-pdf" : "fas fa-file-alt",
+              type: isPdf ? "pdf-viewer" : "file-viewer",
+              content: safeUrl,
+              url: safeUrl,
+              blobData: p.dataUrl,
+              originalName: p.title || (isPdf ? "documento.pdf" : "archivo"),
+              showToolbar: true,
+              zoomLevel: 1.0,
+              mimeType,
+            });
+            setTimeout(() => this.syncNativeWebviews(), 50);
+          } catch (err) {
+            console.error("[Sandbox OpenTab] Error abriendo blob en nuevo tab:", err);
+          }
+          return;
+        }
+
+        if (p.url) {
+          const extId = "ext-tab-" + Date.now();
+          void this.openApp({
+            id: extId,
+            app_id: extId,
+            name: (p.title || p.url).slice(0, 40),
+            icon: "fas fa-globe",
+            external_url: p.url,
+            is_external_browser: this.isCrossOriginLocalPortUrl(p.url),
+          });
+        }
+      });
+    });
 
     await listen<{ route?: string }>("menu:navigate", (event) => {
       this.zone.run(() => {
@@ -3150,43 +3223,47 @@ export class AppComponent implements OnInit, DoCheck {
     }, 100);
   }
 
+  private async disposeNativeWebview(tabId: string) {
+    const webview = this.activeNativeWebviews[tabId];
+    if (!webview) return;
+    delete this.activeNativeWebviews[tabId];
+    try {
+      await webview.hide();
+    } catch { /* ignore */ }
+    try {
+      await webview.close();
+    } catch (e) {
+      console.error("Error al cerrar webview nativo:", e);
+    }
+  }
+
   async closeTab(tabId: string, evt: Event) {
     evt.stopPropagation();
-
-    if (this.activeNativeWebviews[tabId]) {
-      console.log(
-        `🗑️ [Native Webview] Limpiando cache y destruyendo webview para: ${tabId}`,
-      );
-      try {
-        await this.activeNativeWebviews[tabId].clearAllBrowsingData();
-        await this.activeNativeWebviews[tabId].close();
-      } catch (e) {
-        console.error("Error al cerrar/limpiar webview nativo:", e);
-      }
-      delete this.activeNativeWebviews[tabId];
-    }
     evt.preventDefault();
 
     if (this.logger.hasXhrLogsForApp(tabId)) {
       this.tabIdToClose = tabId;
       this.showSaveLogModal = true;
+      this.syncNativeWebviews();
       return;
     }
 
-    // Limpiar logs temporales (memoria y DB)
-    await this.logger.clearLogs(tabId);
-
-    // Intelligence for returning to previous context
+    // Cerrar primero el estado visual/tab en Angular para volver inmediatamente al dashboard
     const tabs = this.appState.getTabsSnapshot();
-    const closingTab = tabs.find((t) => t.id === tabId);
+    const closingTab = tabs.find((t) => String(t.id) === String(tabId));
 
-    if (closingTab && this.currentTabId === tabId) {
+    if (closingTab && String(this.currentTabId) === String(tabId)) {
       if (closingTab.source === "MANUALS") {
         this.appState.setActiveTab("secure-viewer");
       }
     }
 
     this.appState.closeTab(tabId);
+    this.syncNativeWebviews();
+
+    // Limpiar logs y destruir el webview nativo en segundo plano sin bloquear el regreso al dashboard
+    void this.logger.clearLogs(tabId);
+    await this.disposeNativeWebview(tabId);
   }
 
   selectTab(tabId: string) {
@@ -3264,38 +3341,30 @@ export class AppComponent implements OnInit, DoCheck {
 
   async confirmCloseTab(shouldSave: boolean) {
     if (this.tabIdToClose) {
-      if (shouldSave) {
-        await this.logger.saveAllLogs(this.tabIdToClose);
-      } else {
-        await this.logger.clearLogs(this.tabIdToClose);
-      }
-
-      // Limpiar webview nativo si existe
-      if (this.activeNativeWebviews[this.tabIdToClose]) {
-        console.log(
-          `🗑️ [Native Webview] Limpiando cache y destruyendo webview para: ${this.tabIdToClose}`,
-        );
-        try {
-          await this.activeNativeWebviews[
-            this.tabIdToClose
-          ].clearAllBrowsingData();
-          await this.activeNativeWebviews[this.tabIdToClose].close();
-        } catch (e) {
-          console.error("Error al cerrar/limpiar webview nativo:", e);
-        }
-        delete this.activeNativeWebviews[this.tabIdToClose];
-      }
+      const targetTabId = this.tabIdToClose;
+      this.showSaveLogModal = false;
+      this.tabIdToClose = null;
 
       // Intelligence for returning to previous context
       const tabs = this.appState.getTabsSnapshot();
-      const closingTab = tabs.find((t) => t.id === this.tabIdToClose);
-      if (closingTab && this.currentTabId === this.tabIdToClose) {
+      const closingTab = tabs.find((t) => String(t.id) === String(targetTabId));
+      if (closingTab && String(this.currentTabId) === String(targetTabId)) {
         if (closingTab.source === "MANUALS") {
           this.appState.setActiveTab("secure-viewer");
         }
       }
 
-      this.appState.closeTab(this.tabIdToClose);
+      this.appState.closeTab(targetTabId);
+      this.syncNativeWebviews();
+
+      if (shouldSave) {
+        await this.logger.saveAllLogs(targetTabId);
+      } else {
+        await this.logger.clearLogs(targetTabId);
+      }
+
+      await this.disposeNativeWebview(targetTabId);
+      return;
     }
     this.showSaveLogModal = false;
     this.tabIdToClose = null;
@@ -3433,6 +3502,51 @@ export class AppComponent implements OnInit, DoCheck {
       });
     } catch (err) {
       console.warn(`[Iframe PostMessage] No se pudo enviar contexto a ${tabId}:`, err);
+    }
+  }
+
+  private isCrossOriginLocalPortUrl(urlStr: string): boolean {
+    try {
+      const parsed = new URL(urlStr);
+      const isLocalHost =
+        parsed.hostname === "localhost" ||
+        parsed.hostname === "127.0.0.1" ||
+        parsed.hostname.endsWith(".localhost");
+      if (!isLocalHost || !parsed.port) {
+        return false;
+      }
+      return parsed.origin !== window.location.origin;
+    } catch {
+      return false;
+    }
+  }
+
+  private async sendContextToNativeWebview(webviewLabel: string) {
+    const messages: any[] = [
+      {
+        type: "NETWORK_CONTEXT",
+        payload: {
+          system: this.stats,
+          network: { ips: this.networkInfo },
+          config: { clientId: this.clientId },
+          timestamp: new Date().toISOString(),
+        },
+      },
+    ];
+    const token = this.getJwtToken();
+    if (token) {
+      messages.push({
+        type: "SET_SESSION",
+        token,
+      });
+    }
+    try {
+      await invoke("dispatch_child_webview_context", {
+        label: webviewLabel,
+        messagesJson: JSON.stringify(messages),
+      });
+    } catch (err) {
+      console.warn(`[NativeWebview Context] No se pudo enviar contexto a ${webviewLabel}:`, err);
     }
   }
   private async setupBackgroundTaskListener() {

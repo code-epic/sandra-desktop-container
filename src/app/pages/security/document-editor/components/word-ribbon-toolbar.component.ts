@@ -495,6 +495,32 @@ export interface RibbonCommandEvent {
             </select>
           </label>
 
+          <label class="inline-field" title="Margen Superior (vertical)">
+            <span>Sup:</span>
+            <input
+              type="number"
+              class="ribbon-select allow-focus"
+              style="width: 54px;"
+              min="16"
+              max="120"
+              step="4"
+              [ngModel]="layout.marginTopPx"
+              (ngModelChange)="fireLayout({ marginTopPx: +$event || 48, marginPreset: 'custom' })" />
+          </label>
+
+          <label class="inline-field" title="Margen Inferior (vertical)">
+            <span>Inf:</span>
+            <input
+              type="number"
+              class="ribbon-select allow-focus"
+              style="width: 54px;"
+              min="16"
+              max="120"
+              step="4"
+              [ngModel]="layout.marginBottomPx"
+              (ngModelChange)="fireLayout({ marginBottomPx: +$event || 48, marginPreset: 'custom' })" />
+          </label>
+
           <label class="inline-field">
             <span>Columnas:</span>
             <select

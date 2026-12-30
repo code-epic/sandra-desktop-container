@@ -1295,12 +1295,7 @@ export class SecurityComponent implements OnInit, OnChanges {
   }
 
   // --- Compose Logic ---
-  startCompose(preserveMessage: boolean = false) {
-    this.isComposing = true;
-    if (!preserveMessage) {
-      this.selectedMessage = null;
-      this.replyingToMessage = null;
-    }
+  private resetComposeState() {
     this.newMessage = {
       selectedRecipients: [],
       recipientInput: '',
@@ -1326,9 +1321,26 @@ export class SecurityComponent implements OnInit, OnChanges {
     this.nuevoWorkflowTipo = ''; // Resetear estado de workflow
   }
 
+  startCompose(preserveMessage: boolean = false) {
+    this.isComposing = true;
+    if (!preserveMessage) {
+      this.selectedMessage = null;
+      this.replyingToMessage = null;
+    }
+    this.resetComposeState();
+  }
+
   cancelCompose() {
+    if (this.draftSaveTimer) {
+      clearTimeout(this.draftSaveTimer);
+      this.draftSaveTimer = null;
+    }
+    this.resetComposeState();
+    this.clearDraft();
+    this.showAutocomplete = false;
+    this.filteredUsers = [];
+    this.replyingToMessage = null;
     this.isComposing = false;
-    this.isBodyFullscreen = false;
   }
 
   replyMessage(msg: MailboxMessage) {

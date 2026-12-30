@@ -40,13 +40,12 @@ pub fn serve_local_file(app_handle: &AppHandle, path: &str) -> Response<Vec<u8>>
     if !file_path.exists() && !resolved_id.is_empty() {
         if let Some(db_state) = app_handle.try_state::<crate::storage::DbState>() {
             if let Ok(conn) = db_state.0.lock() {
-                let mut stmt = conn
+                let actual_app_id_opt: Option<String> = conn
                     .prepare(
                         "SELECT app_id FROM desktop_apps WHERE base_path = ?1 AND is_installed = 1",
                     )
-                    .unwrap();
-                let actual_app_id_opt: Option<String> =
-                    stmt.query_row([&resolved_id], |row| row.get(0)).ok();
+                    .ok()
+                    .and_then(|mut stmt| stmt.query_row([&resolved_id], |row| row.get(0)).ok());
 
                 if let Some(real_id) = actual_app_id_opt {
                     println!(

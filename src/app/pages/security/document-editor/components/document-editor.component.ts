@@ -13,6 +13,7 @@ import {
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import {
   ActiveFormatState,
   CalloutTone,
@@ -117,7 +118,8 @@ export class DocumentEditorComponent implements AfterViewInit, OnChanges, OnDest
     private selectionService: DocSelectionService,
     private paginationService: DocPaginationService,
     private tableService: DocTableService,
-    private imageProcessor: DocImageProcessorService
+    private imageProcessor: DocImageProcessorService,
+    private sanitizer: DomSanitizer
   ) {}
 
   get primarySheetWidthPx(): number {
@@ -517,18 +519,36 @@ export class DocumentEditorComponent implements AfterViewInit, OnChanges, OnDest
       const sel = window.getSelection();
       if (sel && sel.rangeCount > 0 && sel.getRangeAt(0).collapsed) {
         const r = sel.getRangeAt(0);
-        const block = this.selectionService.getClosestBlock(root, r.startContainer);
-        if (block && r.startOffset === 0) {
-          const prev = block.previousElementSibling as HTMLElement | null;
-          if (
-            prev &&
-            (prev.hasAttribute('data-page-break') ||
-              prev.hasAttribute('data-section-break') ||
-              prev.classList.contains('sdc-page-break') ||
-              prev.classList.contains('sdc-page-break-gap'))
-          ) {
+        const isBreakEl = (el: Node | null): el is HTMLElement =>
+          el instanceof HTMLElement &&
+          (el.hasAttribute('data-page-break') ||
+            el.hasAttribute('data-section-break') ||
+            el.classList.contains('sdc-page-break') ||
+            el.classList.contains('sdc-page-break-gap'));
+
+        if (r.startContainer === root && r.startOffset > 0) {
+          const prevNode = root.childNodes[r.startOffset - 1] || null;
+          if (isBreakEl(prevNode)) {
             event.preventDefault();
+            prevNode.remove();
+            this.commitDomMutation(true);
+            return;
+          }
+        }
+
+        const block = this.selectionService.getClosestBlock(root, r.startContainer);
+        if (block) {
+          const isEmptyBlock = (block.textContent || '').trim() === '' && !block.querySelector('img,table');
+          const atStart = r.startOffset === 0 || isEmptyBlock;
+          const prev = block.previousElementSibling as HTMLElement | null;
+          if (atStart && isBreakEl(prev)) {
+            event.preventDefault();
+            const targetPrev = prev.previousElementSibling as HTMLElement | null;
             prev.remove();
+            if (isEmptyBlock && targetPrev) {
+              block.remove();
+              this.placeCaretAtEnd(targetPrev);
+            }
             this.commitDomMutation(true);
             return;
           }
@@ -1155,6 +1175,28 @@ export class DocumentEditorComponent implements AfterViewInit, OnChanges, OnDest
     setTimeout(() => nextP.scrollIntoView({ behavior: 'smooth', block: 'center' }), 30);
   }
 
+  deletePageAtBoundary(pageNumber: number, event: MouseEvent): void {
+    event.stopPropagation();
+    const root = this.editorRootRef?.nativeElement;
+    if (!root) return;
+    const breaks = Array.from(
+      root.querySelectorAll('[data-page-break="true"], [data-section-break="true"], .sdc-page-break, .sdc-page-break-gap')
+    ) as HTMLElement[];
+    const targetBreak = breaks[pageNumber - 2] || breaks[breaks.length - 1];
+    if (!targetBreak) return;
+
+    const nextEl = targetBreak.nextElementSibling as HTMLElement | null;
+    const prevEl = targetBreak.previousElementSibling as HTMLElement | null;
+    targetBreak.remove();
+    if (nextEl && (nextEl.textContent || '').trim() === '' && !nextEl.querySelector('img,table')) {
+      nextEl.remove();
+    }
+    if (prevEl) {
+      this.placeCaretAtEnd(prevEl);
+    }
+    this.commitDomMutation(true);
+  }
+
   toggleCollapseWhiteSpace(event: MouseEvent): void {
     event.stopPropagation();
     this.applyLayoutPatch({ collapseWhiteSpace: !this.layout.collapseWhiteSpace });
@@ -1163,9 +1205,35 @@ export class DocumentEditorComponent implements AfterViewInit, OnChanges, OnDest
   scrollToPage(pageNum: number): void {
     const desk = this.deskViewportRef?.nativeElement;
     const sheet = this.sheets.find(s => s.pageNumber === pageNum);
+    const root = this.editorRootRef?.nativeElement;
     if (!desk || !sheet) return;
     const scale = this.layout.zoomPct / 100;
     desk.scrollTo({ top: Math.max(0, sheet.topOffsetPx * scale), behavior: 'smooth' });
+
+    if (root) {
+      root.focus();
+      if (pageNum > 1) {
+        const breaks = Array.from(
+          root.querySelectorAll('[data-page-break="true"], [data-section-break="true"], .sdc-page-break, .sdc-page-break-gap')
+        ) as HTMLElement[];
+        const targetBreak = breaks[pageNum - 2];
+        if (targetBreak) {
+          let nextEl = targetBreak.nextElementSibling as HTMLElement | null;
+          if (!nextEl) {
+            nextEl = document.createElement('p');
+            nextEl.innerHTML = '<br>';
+            targetBreak.after(nextEl);
+          }
+          this.placeCaretAtStart(nextEl);
+          return;
+        }
+      }
+      const children = Array.from(root.children) as HTMLElement[];
+      const targetChild = children.find(ch => ch.offsetTop >= sheet.topOffsetPx - 24) || children[children.length - 1];
+      if (targetChild) {
+        this.placeCaretAtStart(targetChild);
+      }
+    }
   }
 
   adjustZoom(delta: number): void {
@@ -1216,6 +1284,22 @@ export class DocumentEditorComponent implements AfterViewInit, OnChanges, OnDest
   }
 
   private async insertImageFile(file: File): Promise<void> {
+    if (this.editingHeaderFooter) {
+      const hfEl = document.querySelector('.hf-rich-editor') as HTMLElement | null;
+      if (hfEl) {
+        const processed = await this.imageProcessor.processUploadedFile(file);
+        hfEl.focus();
+        document.execCommand(
+          'insertHTML',
+          false,
+          `<img src="${processed.dataUrl}" alt="${file.name}" style="max-height: 28px; width: auto; vertical-align: middle; margin: 0 6px;" />`
+        );
+        const isFirst = this.editingHeaderFooter === 'header' && this.layout.headerFirstPageDifferent;
+        this.onHfRichInput(this.editingHeaderFooter, isFirst, hfEl.innerHTML);
+        return;
+      }
+    }
+
     const root = this.editorRootRef?.nativeElement;
     if (!root) return;
     const processed = await this.imageProcessor.processUploadedFile(file);
@@ -1307,10 +1391,62 @@ export class DocumentEditorComponent implements AfterViewInit, OnChanges, OnDest
     this.editingHeaderFooter = zone;
     this.layoutChange.emit(this.layout);
     this.schedulePaginationRecalc();
+    setTimeout(() => {
+      const hfEl = document.querySelector('.hf-rich-editor') as HTMLElement | null;
+      hfEl?.focus();
+    }, 20);
   }
 
   onHeaderFooterTextChange(): void {
     this.layoutChange.emit({ ...this.layout });
+  }
+
+  getHfInitialHtml(zone: 'header' | 'footer', isFirstPageDiff: boolean): SafeHtml {
+    const raw = zone === 'header'
+      ? (isFirstPageDiff ? this.layout.headerFirstPageText : this.layout.headerText)
+      : this.layout.footerText;
+    return this.sanitizer.bypassSecurityTrustHtml(raw || '');
+  }
+
+  getHfSafeHtml(raw: string): SafeHtml {
+    return this.sanitizer.bypassSecurityTrustHtml(raw || '');
+  }
+
+  onHfRichInput(zone: 'header' | 'footer', isFirstPageDiff: boolean, html: string): void {
+    if (zone === 'header') {
+      if (isFirstPageDiff) {
+        this.layout = { ...this.layout, headerFirstPageText: html };
+      } else {
+        this.layout = { ...this.layout, headerText: html };
+      }
+    } else {
+      this.layout = { ...this.layout, footerText: html };
+    }
+    this.layoutChange.emit({ ...this.layout });
+  }
+
+  hfExec(action: 'bold' | 'h3' | 'alignCenter' | 'table' | 'image'): void {
+    const hfEl = document.querySelector('.hf-rich-editor') as HTMLElement | null;
+    if (!hfEl || !this.editingHeaderFooter) return;
+    hfEl.focus();
+    if (action === 'bold') {
+      document.execCommand('bold', false);
+    } else if (action === 'h3') {
+      document.execCommand('formatBlock', false, 'H3');
+    } else if (action === 'alignCenter') {
+      document.execCommand('justifyCenter', false);
+    } else if (action === 'table') {
+      document.execCommand(
+        'insertHTML',
+        false,
+        `<table style="width:100%; border-collapse:collapse; font-size:11px;"><tr><td style="border:1px solid #cbd5e1; padding:3px 6px;">Izquierda</td><td style="border:1px solid #cbd5e1; padding:3px 6px; text-align:right;">Derecha</td></tr></table>`
+      );
+    } else if (action === 'image') {
+      this.imageFileInputRef?.nativeElement.click();
+      return;
+    }
+    const isFirst = this.editingHeaderFooter === 'header' && this.layout.headerFirstPageDifferent;
+    this.onHfRichInput(this.editingHeaderFooter, isFirst, hfEl.innerHTML);
   }
 
   closeHeaderFooterEdit(): void {

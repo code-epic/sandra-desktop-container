@@ -373,21 +373,6 @@
                         (templateRequested)="applyTemplate($event)"
                         (pdfRequested)="printCurrentTemplate($event)"
                         (rawPasteDetected)="onRawPasteDetected($event)">
-
-                        <!-- Selector de Workflow proyectado en modo correo compacto -->
-                        <div workflow-slot class="toolbar-group fluid-group"
-                            *ngIf="!isBodyFullscreen && !isDocumentMode && (!selectedMessage || (selectedMessage && !parsedContent?.workflow))">
-                            <div class="combo-wrapper-v24 template-combo-v24">
-                                <i class="fas fa-project-diagram"></i>
-                                <select class="modern-select-v24" [(ngModel)]="nuevoWorkflowTipo"
-                                    title="Definir tipo de Hilo Conversacional">
-                                    <option value="">Sin Seguimiento</option>
-                                    <option value="Soporte">Soporte Técnico</option>
-                                    <option value="Seguimiento">Seguimiento de Tarea</option>
-                                    <option value="Autorización">Flujo de Autorización</option>
-                                </select>
-                            </div>
-                        </div>
                     </app-document-editor>
 
                     <!-- Editor fuente (Markdown / JSON / Código) con vista previa -->

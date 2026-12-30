@@ -493,16 +493,28 @@ export class DocPdfExporterService {
       }
 
       if (layout.headerEnabled) {
-        const hText =
+        const rawH =
           p === 1 && layout.headerFirstPageDifferent
             ? layout.headerFirstPageText.trim()
             : layout.headerText.trim();
-        if (hText) {
+        if (rawH) {
+          const hDiv = document.createElement('div');
+          hDiv.innerHTML = rawH;
+          const hText = (hDiv.textContent || '').trim();
+          const hImg = hDiv.querySelector('img') as HTMLImageElement | null;
           const hY = layout.classification ? 10.5 : 8.5;
-          doc.setFont('helvetica', 'bold');
-          doc.setFontSize(8.5);
-          doc.setTextColor(71, 85, 105);
-          doc.text(hText, marginLeftMm, hY);
+          let textX = marginLeftMm;
+          if (hImg?.src?.startsWith('data:image/')) {
+            const imgType = hImg.src.includes('png') ? 'PNG' : 'JPEG';
+            doc.addImage(hImg.src, imgType, marginLeftMm, Math.max(3, hY - 5), 11, 6.5);
+            textX += 13;
+          }
+          if (hText) {
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(8.5);
+            doc.setTextColor(71, 85, 105);
+            doc.text(hText, textX, hY);
+          }
           doc.setDrawColor(203, 213, 225);
           doc.setLineWidth(0.25);
           doc.line(marginLeftMm, hY + 1.8, pW - marginRightMm, hY + 1.8);
@@ -518,7 +530,19 @@ export class DocPdfExporterService {
         doc.setFontSize(8.5);
         doc.setTextColor(100, 116, 139);
         if (layout.footerEnabled && layout.footerText.trim()) {
-          doc.text(layout.footerText.trim(), marginLeftMm, fY);
+          const fDiv = document.createElement('div');
+          fDiv.innerHTML = layout.footerText.trim();
+          const fText = (fDiv.textContent || '').trim();
+          const fImg = fDiv.querySelector('img') as HTMLImageElement | null;
+          let fX = marginLeftMm;
+          if (fImg?.src?.startsWith('data:image/')) {
+            const imgType = fImg.src.includes('png') ? 'PNG' : 'JPEG';
+            doc.addImage(fImg.src, imgType, marginLeftMm, fY - 3, 9, 5);
+            fX += 11;
+          }
+          if (fText) {
+            doc.text(fText, fX, fY);
+          }
         }
         if (layout.footerShowPageNumbers) {
           doc.text(`Página ${p} de ${totalPages}`, pW - marginRightMm, fY, { align: 'right' });

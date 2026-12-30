@@ -121,11 +121,11 @@ export const DEFAULT_DOC_LAYOUT: DocLayoutMeta = {
   zoomPct: 100,
 };
 
-/** Dimensiones físicas en píxeles a 96 DPI (estándar CSS 1in = 96px). */
+/** Dimensiones físicas en píxeles a 96 DPI ampliadas para aprovechamiento cómodo del escritorio. */
 export const PAGE_DIMENSIONS_PX: Record<Exclude<DocPageSize, 'fluid'>, { width: number; height: number }> = {
-  letter: { width: 816, height: 1056 }, // 8.5" x 11"
-  a4: { width: 794, height: 1123 },     // 210mm x 297mm
-  legal: { width: 816, height: 1344 },  // 8.5" x 14"
+  letter: { width: 860, height: 1113 }, // 8.5" x 11" proporcionado
+  a4: { width: 840, height: 1188 },     // 210mm x 297mm proporcionado
+  legal: { width: 860, height: 1416 },  // 8.5" x 14" proporcionado
 };
 
 export function getSheetDimensionsPx(

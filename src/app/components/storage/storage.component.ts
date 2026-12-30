@@ -1,6 +1,5 @@
 import { Component, EventEmitter, OnInit, Output } from "@angular/core";
 import { CommonModule } from "@angular/common";
-import { ModalComponent } from "../modal/modal.component";
 import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import { ModalService } from "../../core/services/modal.service";
@@ -19,7 +18,7 @@ export interface ColumnInfo {
 @Component({
   selector: "app-storage",
   standalone: true,
-  imports: [CommonModule, ModalComponent],
+  imports: [CommonModule],
   templateUrl: "./storage.component.html",
   styleUrl: "./storage.component.css",
 })

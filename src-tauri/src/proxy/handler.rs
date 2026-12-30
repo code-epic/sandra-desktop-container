@@ -1,5 +1,5 @@
 use tauri::http::{Request, Response};
-use tauri::AppHandle;
+use tauri::{AppHandle, Emitter};
 use url::Url;
 
 use super::external::proxy_arbitrary_url;
@@ -73,6 +73,65 @@ pub fn handle_request(app_handle: &AppHandle, request: &Request<Vec<u8>>) -> Res
         path,
         request.headers().get("referer")
     );
+
+    // Bridge para abrir blob:/data:/popups desde WebViews aislados en un nuevo tab-view del contenedor
+    if path == "/__sdc_open_tab" {
+        if request.method().as_str() == "OPTIONS" {
+            return Response::builder()
+                .status(200)
+                .header("Access-Control-Allow-Origin", "*")
+                .header("Access-Control-Allow-Methods", "POST, OPTIONS")
+                .header("Access-Control-Allow-Headers", "*")
+                .header("Access-Control-Max-Age", "86400")
+                .body(Vec::new())
+                .unwrap_or_else(|_| Response::new(Vec::new()));
+        }
+        if request.method().as_str() == "POST" {
+            if let Ok(payload) = serde_json::from_slice::<serde_json::Value>(request.body()) {
+                let _ = app_handle.emit("sandbox:open-tab", payload);
+                return Response::builder()
+                    .status(200)
+                    .header("Content-Type", "application/json")
+                    .header("Access-Control-Allow-Origin", "*")
+                    .body(br#"{"ok":true}"#.to_vec())
+                    .unwrap_or_else(|_| Response::new(Vec::new()));
+            }
+        }
+        return Response::builder()
+            .status(400)
+            .header("Access-Control-Allow-Origin", "*")
+            .body(br#"{"ok":false}"#.to_vec())
+            .unwrap_or_else(|_| Response::new(Vec::new()));
+    }
+
+    if path == "/__sdc_log" {
+        if request.method().as_str() == "OPTIONS" {
+            return Response::builder()
+                .status(200)
+                .header("Access-Control-Allow-Origin", "*")
+                .header("Access-Control-Allow-Methods", "POST, OPTIONS")
+                .header("Access-Control-Allow-Headers", "*")
+                .header("Access-Control-Max-Age", "86400")
+                .body(Vec::new())
+                .unwrap_or_else(|_| Response::new(Vec::new()));
+        }
+        if request.method().as_str() == "POST" {
+            if let Ok(payload) = serde_json::from_slice::<serde_json::Value>(request.body()) {
+                let _ = app_handle.emit("app:log_network", payload);
+                return Response::builder()
+                    .status(200)
+                    .header("Content-Type", "application/json")
+                    .header("Access-Control-Allow-Origin", "*")
+                    .body(br#"{"ok":true}"#.to_vec())
+                    .unwrap_or_else(|_| Response::new(Vec::new()));
+            }
+        }
+        return Response::builder()
+            .status(400)
+            .header("Access-Control-Allow-Origin", "*")
+            .body(br#"{"ok":false}"#.to_vec())
+            .unwrap_or_else(|_| Response::new(Vec::new()));
+    }
 
     // 0. Bypass Proxy
     if path.starts_with("/bypass-proxy/") {

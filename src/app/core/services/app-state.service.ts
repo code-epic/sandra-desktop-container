@@ -162,9 +162,10 @@ export class AppStateService {
   }
 
   closeTab(id: string) {
-    const currentTabs = this.openTabsSubject.value.filter(t => t.id !== id);
+    const targetId = String(id);
+    const currentTabs = this.openTabsSubject.value.filter(t => String(t.id) !== targetId);
     this.openTabsSubject.next(currentTabs);
-    if (this.activeTabIdSubject.value === id) {
+    if (String(this.activeTabIdSubject.value) === targetId) {
       this.setActiveTab(this.getLastDashboardSnapshot());
     }
   }

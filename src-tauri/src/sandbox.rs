@@ -59,14 +59,185 @@ pub const PRELOAD_SCRIPT: &str = r#"
   const descriptor = { configurable: false, enumerable: false, writable: false, value: Object.freeze({ vendor: 'SandraDC', isolation: 'sandra-app', version: 1 }) };
   Object.defineProperty(window, '__SANDRA_SANDBOX__', descriptor);
   const nativeOpen = window.open ? window.open.bind(window) : null;
+  function openInlineOverlay(url) {
+    try {
+      const prev = document.getElementById('sdc-blob-viewer-overlay');
+      if (prev) prev.remove();
+      const overlay = document.createElement('div');
+      overlay.id = 'sdc-blob-viewer-overlay';
+      overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:rgba(15,23,42,0.88);backdrop-filter:blur(6px);display:flex;flex-direction:column;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;';
+      const bar = document.createElement('div');
+      bar.style.cssText = 'height:44px;padding:0 16px;background:#0f172a;color:#f8fafc;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(255,255,255,0.12);flex-shrink:0;';
+      const title = document.createElement('span');
+      title.textContent = 'Visor de Documento';
+      title.style.cssText = 'font-size:13px;font-weight:600;letter-spacing:0.2px;';
+      const actions = document.createElement('div');
+      actions.style.cssText = 'display:flex;align-items:center;gap:8px;';
+      const dl = document.createElement('a');
+      dl.href = url.split('#')[0];
+      dl.download = 'documento';
+      dl.textContent = 'Descargar';
+      dl.style.cssText = 'padding:6px 12px;border-radius:6px;background:#10b981;color:#fff;font-size:12px;font-weight:600;text-decoration:none;cursor:pointer;';
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.textContent = 'Cerrar';
+      closeBtn.style.cssText = 'padding:6px 12px;border-radius:6px;background:#334155;color:#f8fafc;border:none;font-size:12px;font-weight:600;cursor:pointer;';
+      const frame = document.createElement('iframe');
+      frame.src = url;
+      frame.style.cssText = 'flex:1;width:100%;height:100%;border:none;background:#525659;';
+      const closeFn = function () {
+        document.removeEventListener('keydown', onEsc);
+        if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+      };
+      const onEsc = function (ev) {
+        if (ev.key === 'Escape') closeFn();
+      };
+      closeBtn.onclick = closeFn;
+      document.addEventListener('keydown', onEsc);
+      actions.appendChild(dl);
+      actions.appendChild(closeBtn);
+      bar.appendChild(title);
+      bar.appendChild(actions);
+      overlay.appendChild(bar);
+      overlay.appendChild(frame);
+      (document.body || document.documentElement).appendChild(overlay);
+      return { closed: false, close: closeFn, focus: function () {} };
+    } catch (err) {
+      console.warn('[SandraDC Sandbox] Error abriendo visor inline:', err);
+      return null;
+    }
+  }
+  function dispatchOpenTab(payload) {
+    return fetch('sandra-app://localhost/__sdc_open_tab', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    }).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    });
+  }
   window.open = function (url, target, features) {
     const raw = String(url || '');
-    if (raw && !/^(sandra-app:|tauri:|https?:\/\/(127\.0\.0\.1|localhost|sandra-app\.localhost))/.test(raw)) {
+    if (/^(blob:|data:)/.test(raw)) {
+      const fragment = raw.indexOf('#') !== -1 ? raw.slice(raw.indexOf('#')) : '';
+      fetch(raw)
+        .then(function (res) { return res.blob(); })
+        .then(function (blob) {
+          return new Promise(function (resolve, reject) {
+            const reader = new FileReader();
+            reader.onloadend = function () { resolve({ dataUrl: reader.result, mimeType: blob.type || '' }); };
+            reader.onerror = reject;
+            reader.readAsDataURL(blob);
+          });
+        })
+        .then(function (info) {
+          return dispatchOpenTab({
+            dataUrl: info.dataUrl,
+            mimeType: info.mimeType,
+            fragment: fragment,
+            title: document.title || 'Documento'
+          });
+        })
+        .catch(function () {
+          openInlineOverlay(raw);
+        });
+      return { closed: false, close: function () {}, focus: function () {} };
+    }
+    const isAllowed =
+      !raw ||
+      /^(sandra-app:|tauri:|https?:\/\/(127\.0\.0\.1|localhost|sandra-app\.localhost))/.test(raw);
+    if (!isAllowed) {
       console.warn('[SandraDC Sandbox] window.open bloqueado hacia:', raw);
       return null;
     }
+    if (raw && (!target || target === '_blank')) {
+      dispatchOpenTab({ url: raw, mimeType: 'text/html', title: raw }).catch(function () {
+        if (nativeOpen) nativeOpen(url, target, features);
+      });
+      return { closed: false, close: function () {}, focus: function () {} };
+    }
     return nativeOpen ? nativeOpen(url, target, features) : null;
   };
+
+  // En WebViews hijos aislados (window.parent === window), reenviar logs XHR/Fetch y SDC_LOG al contenedor principal
+  if (window.parent === window) {
+    const childAppId = window.__SANDRA_APP_ID__ || 'external-app';
+    function sendChildLog(logType, message, details) {
+      try {
+        fetch('sandra-app://localhost/__sdc_log', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            app_id: childAppId,
+            log_type: logType,
+            message: message,
+            details: details || null
+          })
+        }).catch(function () {});
+      } catch (_) {}
+    }
+
+    window.addEventListener('message', function (ev) {
+      if (ev && ev.data && ev.data.type === 'SDC_LOG' && ev.data.payload) {
+        const p = ev.data.payload;
+        sendChildLog(p.log_type || 'INFO', p.message || '', p.details || { source: 'Bridge' });
+      }
+    });
+
+    const origFetch = window.fetch ? window.fetch.bind(window) : null;
+    if (origFetch) {
+      window.fetch = function (resource, init) {
+        const urlStr = typeof resource === 'string' ? resource : (resource && resource.url ? resource.url : String(resource || ''));
+        if (urlStr.indexOf('/__sdc_log') !== -1 || urlStr.indexOf('/__sdc_open_tab') !== -1) {
+          return origFetch(resource, init);
+        }
+        const method = (init && init.method) ? String(init.method).toUpperCase() : 'GET';
+        return origFetch(resource, init).then(function (resp) {
+          sendChildLog('FETCH', method + ' ' + urlStr + ' -> ' + resp.status, {
+            url: urlStr,
+            method: method,
+            status: resp.status,
+            source: 'Child WebView'
+          });
+          return resp;
+        }).catch(function (err) {
+          sendChildLog('FETCH', method + ' ' + urlStr + ' -> ERROR', {
+            url: urlStr,
+            method: method,
+            error: err && err.message ? err.message : String(err),
+            source: 'Child WebView'
+          });
+          throw err;
+        });
+      };
+    }
+
+    if (window.XMLHttpRequest && window.XMLHttpRequest.prototype) {
+      const origXhrOpen = window.XMLHttpRequest.prototype.open;
+      const origXhrSend = window.XMLHttpRequest.prototype.send;
+      window.XMLHttpRequest.prototype.open = function (method, url) {
+        this.__sdcMethod = String(method || 'GET').toUpperCase();
+        this.__sdcUrl = String(url || '');
+        return origXhrOpen.apply(this, arguments);
+      };
+      window.XMLHttpRequest.prototype.send = function () {
+        const xhr = this;
+        const urlStr = xhr.__sdcUrl || '';
+        if (urlStr.indexOf('/__sdc_log') === -1 && urlStr.indexOf('/__sdc_open_tab') === -1) {
+          xhr.addEventListener('loadend', function () {
+            sendChildLog('XHR', (xhr.__sdcMethod || 'GET') + ' ' + urlStr + ' -> ' + xhr.status, {
+              url: urlStr,
+              method: xhr.__sdcMethod || 'GET',
+              status: xhr.status,
+              source: 'Child WebView'
+            });
+          });
+        }
+        return origXhrSend.apply(this, arguments);
+      };
+    }
+  }
 })();
 "#;
 
@@ -488,11 +659,17 @@ pub fn create_isolated_child_webview(
         app_id.clone()
     };
 
+    let init_script = format!(
+        "window.__SANDRA_APP_ID__ = {};\n{}",
+        serde_json::to_string(&app_id).unwrap_or_else(|_| "\"\"".to_string()),
+        PRELOAD_SCRIPT
+    );
+
     let mut builder = tauri::webview::WebviewBuilder::new(
         &label,
         tauri::WebviewUrl::External(parsed_url),
     )
-    .initialization_script(PRELOAD_SCRIPT)
+    .initialization_script(&init_script)
     .data_store_identifier(data_store_identifier_for_app(&store_seed));
 
     if let Some(dir) = resolve_webview_data_directory(&app_handle, &app_id, policy.ephemeral) {
@@ -555,6 +732,25 @@ pub fn create_isolated_child_webview(
     );
 
     Ok(label)
+}
+
+#[tauri::command]
+pub fn dispatch_child_webview_context(
+    app_handle: AppHandle,
+    label: String,
+    messages_json: String,
+) -> Result<(), String> {
+    let webview = app_handle
+        .get_webview(&label)
+        .ok_or_else(|| format!("Webview '{}' no encontrado", label))?;
+    let parsed: serde_json::Value =
+        serde_json::from_str(&messages_json).map_err(|e| format!("JSON inválido: {}", e))?;
+    let serialized = serde_json::to_string(&parsed).map_err(|e| e.to_string())?;
+    let script = format!(
+        "(function(){{ try {{ var msgs = {}; if (Array.isArray(msgs)) {{ msgs.forEach(function(m) {{ window.postMessage(m, '*'); }}); }} }} catch(e) {{}} }})();",
+        serialized
+    );
+    webview.eval(&script).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
